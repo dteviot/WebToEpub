@@ -806,6 +806,7 @@ Don't forget to give the project a star! Thanks again!
     <li>kuwoyuki</li>
     <li>Lej77</li>
     <li>Leone Jacob Sunil (ImLJS)</li>
+    <li>luoojason</li>
     <li>ltmerletti</li>
     <li>ltsKbrc</li>
     <li>LucasFreitaslpf1</li>
