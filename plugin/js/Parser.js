@@ -95,16 +95,6 @@ class Parser {
         return {};
     }
 
-    setNoContentToError403Response(url, wrapOptions) {
-        let ret = {};
-        ret.url = url;
-        ret.wrapOptions = wrapOptions;
-        ret.response = {};
-        ret.response.url = url;
-        ret.response.status = 403;
-        return ret;
-    }
-
     onUserPreferencesUpdate(userPreferences) {
         this.userPreferences = userPreferences;
         this.imageCollector.onUserPreferencesUpdate(userPreferences);
@@ -639,19 +629,8 @@ class Parser {
             pageParser.removeUnusedElementsToReduceMemoryConsumption(webPageDom);
             let content = pageParser.findContent(webPage.rawDom);
             if (content == null) {
-                if (this.userPreferences.noContentToError403.value) {
-                    let wrapOptions = {
-                        errorHandler: new FetchErrorHandler()
-                    };
-                    wrapOptions.responseHandler = new FetchResponseHandler();
-                    
-                    let CustomNoContentToError403Response = pageParser.setNoContentToError403Response(webPage.sourceUrl, wrapOptions);
-                    return wrapOptions.errorHandler.onNoContentToError403(CustomNoContentToError403Response.url, CustomNoContentToError403Response.wrapOptions, CustomNoContentToError403Response.response, CustomNoContentToError403Response.errorMessage);
-                }
-                else {
-                    let errorMsg = UIText.Error.errorContentNotFound(webPage.sourceUrl);
-                    throw new Error(errorMsg);
-                }
+                let errorMsg = UIText.Error.errorContentNotFound(webPage.sourceUrl);
+                throw new Error(errorMsg);
             }
             return pageParser.fetchImagesUsedInDocument(content, webPage);
         } catch (error) {
@@ -686,13 +665,7 @@ class Parser {
 
     // Hook if need to chase hyperlinks in page to get all chapter content
     async fetchChapter(url) {
-        if (this.userPreferences.noContentToError403.value) {
-            let options = { parser: this };
-            return (await HttpClient.wrapFetch(url, options)).responseXML;
-        }
-        else {
-            return (await HttpClient.wrapFetch(url)).responseXML;
-        }
+        return (await HttpClient.wrapFetch(url)).responseXML;
     }
 
     updateReadingList() {
