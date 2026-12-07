@@ -4,6 +4,10 @@
 "use strict";
 
 parserFactory.register("webnovel.com", () => new QidianParser());
+parserFactory.registerUrlRule(
+    url => util.extractHostName(url).endsWith(".webnovel.com"),
+    () => new QidianParser()
+);
 
 class QidianParser extends Parser {
     constructor() {
@@ -13,8 +17,8 @@ class QidianParser extends Parser {
     }
 
     async getChapterUrls(dom) {
-        if (!dom.baseURI.match(new RegExp("/catalog$"))) {
-            let newURL = dom.baseURI;
+        if (!dom.baseURI.match(new RegExp("/catalog$")) || dom.baseURI.includes("://en.webnovel.com")) {
+            let newURL = dom.baseURI.replace("://en.webnovel.com", "://webnovel.com");
             let regex = new RegExp("(/book/(?:.*?_)?\\d+\\b).*");
             newURL = newURL.replace(regex, "$1/catalog");
             regex = new RegExp("(/comic/(?:.*?_)?\\d+\\b).*");
@@ -46,7 +50,8 @@ class QidianParser extends Parser {
                 }
             }
         }
-        return {sourceUrl: link.href, title: title,
+        return {
+            sourceUrl: link.href, title: title,
             isIncludeable: !QidianParser.isLinkLocked(link)
         };
     }
@@ -73,10 +78,10 @@ class QidianParser extends Parser {
         content.className = "chapter_content";
         webPage.body.appendChild(content);
         this.addHeader(webPage, content, json.chapterInfo.chapterName);
-        for (let c of json.chapterInfo?.contents?json.chapterInfo.contents:[]) {
+        for (let c of json.chapterInfo?.contents ? json.chapterInfo.contents : []) {
             this.addParagraph(webPage, content, c.content);
         }
-        for (let c of json.chapterInfo?.chapterPage?json.chapterInfo.chapterPage:[]) {
+        for (let c of json.chapterInfo?.chapterPage ? json.chapterInfo.chapterPage : []) {
             this.addComicPage(webPage, content, c.url);
         }
         if (!this.userPreferences.removeAuthorNotes.value) {
@@ -92,8 +97,7 @@ class QidianParser extends Parser {
         }
     }
 
-    cleanRawDom(content)
-    {
+    cleanRawDom(content) {
         //Remove repeating & unused metadata from document. Approximately halves body length.
         content.querySelectorAll("i.para-comment_num, i.para-comment").forEach(i => i.remove());
         content.querySelectorAll("div.db").forEach(i => i.removeAttribute("data-ejs"));
