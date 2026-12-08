@@ -291,6 +291,10 @@
 		"message": "Cover Image URL:",
 		"description": "Label for input to give cover image as URL"
 	},
+	"__MSG_label_Access_Token__": {
+		"message": "Access Token:",
+		"description": "Label for input an access token for login on some websites"
+	},
 	"__MSG_label_Create_Epub_3__": {
 		"message": "Create EPUB 3",
 		"description": "Label for checkbox to choose between EPUB 2 and 3"
