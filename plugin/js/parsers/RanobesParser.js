@@ -7,7 +7,7 @@ parserFactory.register("ranobes.com", () => new RanobesParser());
 class RanobesParser extends Parser {
     constructor() {
         super();
-        this.minimumThrottle = 30000;
+        this.minimumThrottle = 2000;
     }
 
     async getChapterUrls(dom, chapterUrlsUI) {
@@ -111,7 +111,7 @@ class RanobesParser extends Parser {
 class RanobesNetParser extends RanobesParser {
     constructor() {
         super();
-        this.minimumThrottle = 60000;
+        this.minimumThrottle = 30000;
     }
 
     async getChapterUrls(dom, chapterUrlsUI) {
