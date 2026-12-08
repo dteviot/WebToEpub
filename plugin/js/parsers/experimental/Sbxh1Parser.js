@@ -305,11 +305,11 @@ class Sbxh1Parser extends Parser {
         return newDoc.dom;
     }
 
-    isCustomError(response) {
+    isCustom200Error(response) {
         return response.responseXML?.title === "Just a moment...";
     }
 
-    setCustomErrorResponse(url, wrapOptions, checkedresponse) {
+    setCustom200ErrorResponse(url, wrapOptions, checkedresponse) {
         return {
             url: url,
             wrapOptions: wrapOptions,

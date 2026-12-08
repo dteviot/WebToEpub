@@ -52,8 +52,10 @@ Key functions, properties, and hooks available to your parser:
   - `removeUnwantedElementsFromContentElement(element)`: Strips ads, share buttons, or navigation elements from the extracted content.
   - `customRawDomToContentStep(chapter, content)`: Custom DOM transformation or decryption step.
 - **Custom Error & Challenge Handling**:
-  - `isCustomError(response)`: Returns `true` if response represents a challenge/captcha or custom site failure.
-  - `setCustomErrorResponse(url, wrapOptions, checkedresponse)`: Returns custom retry behavior, delay sequence, or status (e.g. `403` to prompt user for captcha, `999` for auto-retry).
+  - `isCustom200Error(response)`: Returns `true` if response represents a challenge/captcha or custom site failure but sends a 200 HTTP code.
+  - `isCustomHTTPError(response)`: Returns `true` if response represents a challenge/captcha or custom site failure but sends a wrong HTTP code.
+  - `setCustom200ErrorResponse(url, wrapOptions, checkedresponse)`: Returns custom retry behavior, delay sequence, or status (e.g. `403` to prompt user for captcha, `999` for auto-retry).
+  - `setCustomHTTPErrorResponse(url, wrapOptions, checkedresponse)`: Returns custom retry behavior, delay sequence, or status (e.g. `403` to prompt user for captcha, `999` for auto-retry).
   - `isNoContentToError403AndContentNull(response)`: Intercepts empty content pages as potential 403 blocks.
 
 ---
@@ -68,7 +70,7 @@ Key methods and features:
   - Automatically retries on common transient HTTP errors (429, 500, 502, 503, 504, 520, 522, 524).
 - **`HttpClient.fetchJson(url, fetchOptions)`**:
   - Fetches and parses JSON from REST endpoints: `let data = (await HttpClient.fetchJson(url, options)).json;`.
-  - Supports passing `{ parser: this }` in `fetchOptions` to enable `isCustomError` handling.
+  - Supports passing `{ parser: this }` in `fetchOptions` to enable `isCustom200Error` handling.
 - **`HttpClient.fetchText(url, fetchOptions)`**:
   - Fetches raw text content from an endpoint.
 - **`HttpClient.fetchHtml(url)`**:
@@ -215,8 +217,8 @@ Different websites require different strategies. WebToEpub contains 4 primary ar
 - **Technique**:
   - Extracts build configuration directly from `<script id="__NEXT_DATA__">`.
   - Fetches chapter content via POST requests using `HttpClient.fetchJson(url, options)`.
-  - Implements `isCustomError(response)` to detect Turnstile challenges (`requireTurnstile`) or locked content (`CHAPTER_LOCKED`).
-  - Implements `setCustomErrorResponse(...)` returning status `403` to prompt the user to solve a captcha, or status `999` with `retryDelay` sequence.
+  - Implements `isCustom200Error(response)` to detect Turnstile challenges (`requireTurnstile`) or locked content (`CHAPTER_LOCKED`).
+  - Implements `setCustom200ErrorResponse(...)` returning status `403` to prompt the user to solve a captcha, or status `999` with `retryDelay` sequence.
   - Applies custom dictionary/glossary term replacements across chapter texts.
 
 ---

@@ -415,7 +415,7 @@ class RoyalRoadParser extends Parser {
         return (await HttpClient.wrapFetch(url, options)).responseXML;
     }
 
-    isCustomError(response) {
+    isCustom200Error(response) {
         let tocDoc = new DOMParser().parseFromString(response, "text/html");
         if (tocDoc?.title == "Making sure you're not a bot!") {
             return true;
@@ -423,7 +423,7 @@ class RoyalRoadParser extends Parser {
         return false;
     }
 
-    setCustomErrorResponse(url, wrapOptions, checkedresponse) {
+    setCustom200ErrorResponse(url, wrapOptions, checkedresponse) {
         let tocDoc = new DOMParser().parseFromString(checkedresponse, "text/html");
         if (tocDoc?.title == "Making sure you're not a bot!") {
             let newresp = {};

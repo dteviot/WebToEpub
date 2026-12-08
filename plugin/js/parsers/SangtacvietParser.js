@@ -71,14 +71,14 @@ class SangtacvietParser extends Parser {
         return this.buildChapter(json, url);
     }
     
-    isCustomError(response) {
+    isCustom200Error(response) {
         if (response.json.code != "0") {
             return true;
         }
         return false;
     }
 
-    setCustomErrorResponse(url, wrapOptions, checkedresponse) {
+    setCustom200ErrorResponse(url, wrapOptions, checkedresponse) {
         let newresp = {};
         newresp.url = url;
         newresp.wrapOptions = wrapOptions;

@@ -7,7 +7,7 @@ parserFactory.register("ranobes.com", () => new RanobesParser());
 class RanobesParser extends Parser {
     constructor() {
         super();
-        this.minimumThrottle = 2000;
+        this.minimumThrottle = 30000;
     }
 
     async getChapterUrls(dom, chapterUrlsUI) {
@@ -111,7 +111,7 @@ class RanobesParser extends Parser {
 class RanobesNetParser extends RanobesParser {
     constructor() {
         super();
-        this.minimumThrottle = 25000;
+        this.minimumThrottle = 60000;
     }
 
     async getChapterUrls(dom, chapterUrlsUI) {
@@ -207,12 +207,27 @@ class RanobesNetParser extends RanobesParser {
         return (await HttpClient.wrapFetch(url, options)).responseXML;
     }
 
-    isCustomError(response) {
+    //Use this option if the parser isn't sending the correct HTTP header for 403 etc.
+    isCustomHTTPError(response) {  // eslint-disable-line no-unused-vars
+        return (response.status == 503);
+    }
+
+    setCustomHTTPErrorResponse(url, wrapOptions) {
+        let newresp = {};
+        newresp.url = url;
+        newresp.wrapOptions = wrapOptions;
+        newresp.response = {};
+        newresp.response.url = url;
+        newresp.response.status = 403;
+        return newresp;
+    }
+
+    isCustom200Error(response) {
         let title = response.responseXML?.title;
         return title === "Just a moment..." || title === "DDoS-Guard";
     }
 
-    setCustomErrorResponse(url, wrapOptions) {
+    setCustom200ErrorResponse(url, wrapOptions) {
         let newresp = {};
         newresp.url = url;
         newresp.wrapOptions = wrapOptions;

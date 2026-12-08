@@ -71,7 +71,7 @@ class MottruyenParser extends Parser {
         return "https://api.mottruyen.vn/api/v1/story/"+id+"/chapter/"+chapternumber+"?password="+this.password;
     }
     
-    isCustomError(response) {
+    isCustom200Error(response) {
         if (response?.json?.lock) {
             return true;
         }
@@ -81,7 +81,7 @@ class MottruyenParser extends Parser {
         return false;
     }
 
-    setCustomErrorResponse(url, wrapOptions, checkedresponse) {
+    setCustom200ErrorResponse(url, wrapOptions, checkedresponse) {
         if (checkedresponse?.json?.lock) {
             //Is only viewable in the app
             let newresp = {};

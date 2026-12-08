@@ -218,9 +218,13 @@ class HttpClient {
             await HttpClient.setPartitionCookies(url);
             let response = await fetch(url, wrapOptions.fetchOptions);
             await HttpClient.unsetPartitionCookies(url);
+            if (wrapOptions.parser?.isCustomHTTPError(response)) {
+                let CustomErrorResponse = wrapOptions.parser.setCustomHTTPErrorResponse(url, wrapOptions, response);
+                return wrapOptions.errorHandler.onResponseError(CustomErrorResponse.url, CustomErrorResponse.wrapOptions, CustomErrorResponse.response, CustomErrorResponse.errorMessage);
+            }
             let ret = await HttpClient.checkResponseAndGetData(url, wrapOptions, response);
-            if (wrapOptions.parser?.isCustomError(ret)) {
-                let CustomErrorResponse = wrapOptions.parser.setCustomErrorResponse(url, wrapOptions, ret);
+            if (wrapOptions.parser?.isCustom200Error(ret)) {
+                let CustomErrorResponse = wrapOptions.parser.setCustom200ErrorResponse(url, wrapOptions, ret);
                 return wrapOptions.errorHandler.onResponseError(CustomErrorResponse.url, CustomErrorResponse.wrapOptions, CustomErrorResponse.response, CustomErrorResponse.errorMessage);
             }
             return ret;
