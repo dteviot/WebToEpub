@@ -6,10 +6,7 @@ class AliceswParser extends Parser {
     constructor() {
         super();
         this.minimumThrottle = 5000;
-    }
-
-    populateUIImpl() {
-        document.getElementById("accessTokenSection").hidden = false;
+        this.tabLoader = new ChapterTabLoader();
     }
 
     async getChapterUrls(dom) {
@@ -39,7 +36,7 @@ class AliceswParser extends Parser {
 
         let chapterUrls = chapterJson.data.map((chapter) => {
             return {
-                sourceUrl: `https://www.alicesw.com/api/v1/chapters/${chapter.chapter_no}?zh=hans`,
+                sourceUrl: `https://www.alicesw.com/read/${chapter.chapter_no}`,
                 title: chapter.title,
                 isIncludeable: chapter.is_free || chapter.is_unlocked 
             };
@@ -49,37 +46,28 @@ class AliceswParser extends Parser {
     }
 
     async fetchChapter(url) {
-        let accessTokenElement = document.getElementById("accessTokenInput");
-        let token = accessTokenElement.value;
+        let htmlSelector = ".ChapterContent_content__tKggX";
 
-        let options = { 
-            parser: this,
-            credentials: "include",
-            headers: {
-                "Accept": "application/json, text/javascript, */*; q=0.01",
-                "Content-Type": "application/json; charset=utf-8"
-            }
-        };
+        let document = await this.tabLoader.openChapterInTab(new URL(url), {
+            timeoutMs: 30000,
+            makeTabActive: false,
+            customCaptureScript: {
+                script: this.waitForChapterHtml,
+                args: {
+                    selector: htmlSelector
+                },
+            },
+        });
 
-        if (token) {
-            options.headers["Authorization"] = `Bearer ${token}`;
-        }
+        let chapterHtml = document.querySelector(htmlSelector).innerHTML;
 
-        let chapterJson = (await HttpClient.fetchJson(url, options)).json;
-
-        return this.buildChapter(chapterJson, url);
+        return this.buildChapter(chapterHtml, url);
     }
 
-    buildChapter(json, url) {
+    buildChapter(chapterHtml, url) {
         let newDoc = Parser.makeEmptyDocForContent(url);
 
-        let paragraphs = json.data.content.split("\n");
-
-        paragraphs.forEach(paragraph => {
-            let p = newDoc.dom.createElement("p");
-            p.textContent = paragraph;
-            newDoc.content.appendChild(p);
-        });
+        util.moveChildElements(util.sanitize(chapterHtml).body, newDoc.content);
 
         return newDoc.dom;
     }
