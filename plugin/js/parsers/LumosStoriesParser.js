@@ -148,7 +148,7 @@ class LumosStoriesParser extends Parser {
         return html;
     }
 
-    isCustomError(response) {
+    isCustom200Error(response) {
         const hasError = response?.responseXML.querySelector("error");
 
         if (!hasError) return false;
@@ -156,7 +156,7 @@ class LumosStoriesParser extends Parser {
         return true;
     }
 
-    setCustomErrorResponse(url, wrapOptions, checkedresponse) {
+    setCustom200ErrorResponse(url, wrapOptions, checkedresponse) {
         if (!checkedresponse?.ok) {
             let newresp = {};
             newresp.url = url;

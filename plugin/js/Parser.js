@@ -74,12 +74,33 @@ class Parser {
         return this.state.webPages;
     }
     
-    //Use this option if the parser isn't sending the correct HTTP header
-    isCustomError(response) {  // eslint-disable-line no-unused-vars
+    //Use this option if the parser is sending 200 HTTP header but it should be 403 etc.
+    isCustom200Error(response) {  // eslint-disable-line no-unused-vars
         return false;
     }
 
-    setCustomErrorResponse(url, wrapOptions, checkedresponse) {
+    setCustom200ErrorResponse(url, wrapOptions, checkedresponse) {
+        //example
+        let ret = {};
+        ret.url = url;
+        ret.wrapOptions = wrapOptions;
+        ret.response = {};
+        //URL that's get opened on 'Open URL for Captcha' click
+        ret.response.url = checkedresponse.response.url;
+        ret.response.status = 403;
+        //How often should it be retried and with how much delay in between
+        ret.response.retryDelay = [80,40,20,10,5];
+        ret.errorMessage = "This is a custom error message that will be displayed should all retries fail";
+        //return empty to throw error
+        return {};
+    }
+
+    //Use this option if the parser isn't sending the correct HTTP header for 403 etc.
+    isCustomHTTPError(response) {  // eslint-disable-line no-unused-vars
+        return false;
+    }
+
+    setCustomHTTPErrorResponse(url, wrapOptions, checkedresponse) {
         //example
         let ret = {};
         ret.url = url;
