@@ -547,6 +547,10 @@
       "message": "Disable WebP Image Format Compatibility Warning",
       "description": "Label for checkbox to disable warnings that WebP format images may not render in epub viewers"
     },
+    "__MSG_label_Disable_Chapter_Loading_Warning__": {
+    	"message": "Disable Chapter Tab Loading Warning",
+    	"description": "Label for checkbox to disable warnings when loading a parser using ChapterTabLoading"
+    },
 	"__MSG_label_Write_Error_History_To_File__": {
 		"message": "Write error messages to file",
 		"description": "Label for checkbox to write recent error messages to file"
