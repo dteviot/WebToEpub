@@ -72,6 +72,34 @@ class AliceswParser extends Parser {
         return newDoc.dom;
     }
 
+    waitForChapterHtml = ({ selector }) => {
+        return new Promise((resolve) => {
+            const observer = new MutationObserver(checkContent);
+
+            observer.observe(document.documentElement, {
+                childList: true,
+                subtree: true,
+                characterData: true,
+                attributes: true,
+                attributeFilter: ["class"],
+            });
+
+            checkContent();
+
+            function checkContent() {
+                const content = document.querySelector(selector);
+                if (!content?.textContent.trim()) {
+                    return;
+                }
+
+                const html = content.outerHTML;
+
+                observer.disconnect();
+                resolve(html);
+            }
+        });
+    };
+
     extractSubject(dom) {
         let genres = [...dom.querySelectorAll("div.page_credit__avvAu:nth-child(2) > a.page_metaLink__NZfbh > span")];
         let tags = [...dom.querySelectorAll(".page_tags__y3hQM > div:nth-child(1) > a")];
