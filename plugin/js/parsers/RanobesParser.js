@@ -111,7 +111,7 @@ class RanobesParser extends Parser {
 class RanobesNetParser extends RanobesParser {
     constructor() {
         super();
-        this.minimumThrottle = 30000;
+        this.minimumThrottle = 40000;
     }
 
     async getChapterUrls(dom, chapterUrlsUI) {
