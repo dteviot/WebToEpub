@@ -102,6 +102,40 @@ jobs:
         echo npm install/ run
     - run: npm install
     - run: npm run lint
+
+    # Chromium CRX signing key:
+    # If the extension was originally packaged locally with a key.pem and that exact
+    # private key was uploaded to the Chrome Web Store, reuse that same key.pem for
+    # every signed CRX release. Keeping the same key preserves the extension ID and
+    # lets Ungoogled Chromium, Vivaldi, and Brave users update a previously installed
+    # Web Store copy without changing their chrome.storage settings.
+    # Store the PEM private key contents as CHROMIUM_EXTENSION_PRIVATE_KEY in
+    # repository Actions secrets; never commit or publish the private key.
+    - name: Check Chromium signing key
+      id: crx-key
+      shell: pwsh
+      env:
+        CHROMIUM_EXTENSION_PRIVATE_KEY: ${{ secrets.CHROMIUM_EXTENSION_PRIVATE_KEY }}
+      run: |
+        if ([string]::IsNullOrWhiteSpace($env:CHROMIUM_EXTENSION_PRIVATE_KEY)) {
+          "available=false" >> $env:GITHUB_OUTPUT
+          Write-Warning "CHROMIUM_EXTENSION_PRIVATE_KEY is not configured; skipping the signed CRX package."
+          exit 0
+        }
+        if ($env:CHROMIUM_EXTENSION_PRIVATE_KEY -notmatch '-----BEGIN (RSA )?PRIVATE KEY-----') {
+          throw "CHROMIUM_EXTENSION_PRIVATE_KEY must contain a PEM private key."
+        }
+        $version = node -p "require('./plugin/manifest.json').version"
+        "version=$version" >> $env:GITHUB_OUTPUT
+        "available=true" >> $env:GITHUB_OUTPUT
+
+    - name: Create signed Chromium CRX
+      if: steps.crx-key.outputs.available == 'true'
+      uses: cardinalby/webext-buildtools-chrome-crx-action@200e7173cbdb5acb91d381cf9f7a30080b025047 # v2.0.3
+      with:
+        zipFilePath: eslint/WebToEpub${{ steps.crx-key.outputs.version }}.zip
+        crxFilePath: eslint/WebToEpub${{ steps.crx-key.outputs.version }}.crx
+        privateKey: ${{ secrets.CHROMIUM_EXTENSION_PRIVATE_KEY }}
     
     - name: commit/ push git changes
       shell: cmd
@@ -156,6 +190,8 @@ jobs:
           echo [chrome]^(https://chromewebstore.google.com/detail/akiljllkbielkidmammnifcnibaigelm^) >> output.txt
           echo [firefox]^(https://addons.mozilla.org/en-US/firefox/addon/webtoepub-for-baka-tsuki/^) >> output.txt
           echo.>> output.txt
+          if exist eslint\WebToEpub%var_build%.crx echo * WebToEpub%var_build%.crx is a signed Chromium package for compatible Chromium-based browsers. >> output.txt
+          echo.>> output.txt
           echo **Full Changelog**: https://github.com/dteviot/WebToEpub/compare/%var_old_change_log_version%...%var_build% >> output.txt
 
           echo create %var_build% release:
@@ -164,12 +200,14 @@ jobs:
           echo add files to release.
           gh release upload %var_build% eslint/WebToEpub%var_build%.Firefox.zip
           gh release upload %var_build% eslint/WebToEpub%var_build%.Chrome.zip
+          if exist eslint\WebToEpub%var_build%.crx gh release upload %var_build% eslint/WebToEpub%var_build%.crx
         ) else (
           echo Create developer-build release notes.
           echo Latest developer build of WebToEpub with the latest fixes. > output.txt
           echo To install the Addon pick the file suitable for you, >> output.txt
           echo * WebToEpub%var_build%.Firefox.zip for Firefox >> output.txt
           echo * WebToEpub%var_build%.Chrome.zip for Chrome >> output.txt
+          if exist eslint\WebToEpub%var_build%.crx echo * WebToEpub%var_build%.crx is a signed Chromium package for compatible Chromium-based browsers. >> output.txt
           echo.>> output.txt
           echo follow the "How to install from Source (for people who are not developers)" instructions at: https://github.com/dteviot/WebToEpub/tree/ExperimentalTabMode#user-content-installation>> output.txt
           echo.>> output.txt
@@ -184,6 +222,7 @@ jobs:
           echo add files to release.
           gh release upload developer-build eslint/WebToEpub%var_build%.Firefox.zip
           gh release upload developer-build eslint/WebToEpub%var_build%.Chrome.zip
+          if exist eslint\WebToEpub%var_build%.crx gh release upload developer-build eslint/WebToEpub%var_build%.crx
         )
       env:
           GH_TOKEN: ${{ github.token }}
