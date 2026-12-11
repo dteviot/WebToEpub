@@ -109,8 +109,8 @@ jobs:
     # every signed CRX release. Keeping the same key preserves the extension ID and
     # lets Ungoogled Chromium, Vivaldi, and Brave users update a previously installed
     # Web Store copy without changing their chrome.storage settings.
-    # Store only the base64-encoded PEM private key as CHROMIUM_EXTENSION_PRIVATE_KEY
-    # in repository Actions secrets; never commit or publish the private key.
+    # Store the PEM private key contents as CHROMIUM_EXTENSION_PRIVATE_KEY in
+    # repository Actions secrets; never commit or publish the private key.
     - name: Check Chromium signing key
       id: crx-key
       shell: pwsh
@@ -122,56 +122,20 @@ jobs:
           Write-Warning "CHROMIUM_EXTENSION_PRIVATE_KEY is not configured; skipping the signed CRX package."
           exit 0
         }
-        try {
-          [void][Convert]::FromBase64String($env:CHROMIUM_EXTENSION_PRIVATE_KEY)
-        } catch {
-          throw "CHROMIUM_EXTENSION_PRIVATE_KEY must be the base64-encoded contents of a PEM private key."
+        if ($env:CHROMIUM_EXTENSION_PRIVATE_KEY -notmatch '-----BEGIN (RSA )?PRIVATE KEY-----') {
+          throw "CHROMIUM_EXTENSION_PRIVATE_KEY must contain a PEM private key."
         }
+        $version = node -p "require('./plugin/manifest.json').version"
+        "version=$version" >> $env:GITHUB_OUTPUT
         "available=true" >> $env:GITHUB_OUTPUT
-
-    - name: Set up Chrome for CRX packaging
-      if: steps.crx-key.outputs.available == 'true'
-      id: setup-chrome
-      uses: browser-actions/setup-chrome@v1
-      with:
-        chrome-version: stable
 
     - name: Create signed Chromium CRX
       if: steps.crx-key.outputs.available == 'true'
-      shell: pwsh
-      env:
-        CHROMIUM_EXTENSION_PRIVATE_KEY: ${{ secrets.CHROMIUM_EXTENSION_PRIVATE_KEY }}
-        CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
-      run: |
-        $version = node -p "require('./plugin/manifest.json').version"
-        $sourceZip = "eslint/WebToEpub$version.zip"
-        $stagingDirectory = Join-Path $env:RUNNER_TEMP "WebToEpub$version"
-        $keyPath = Join-Path $env:RUNNER_TEMP "webtoepub-signing-key.pem"
-        $crxPath = "$stagingDirectory.crx"
-        $outputPath = "eslint/WebToEpub$version.crx"
-
-        if (!(Test-Path $sourceZip)) {
-          throw "Chrome extension ZIP not found: $sourceZip"
-        }
-        if (Test-Path $stagingDirectory) {
-          Remove-Item -Recurse -Force $stagingDirectory
-        }
-        Expand-Archive -LiteralPath $sourceZip -DestinationPath $stagingDirectory
-        [IO.File]::WriteAllBytes($keyPath, [Convert]::FromBase64String($env:CHROMIUM_EXTENSION_PRIVATE_KEY))
-
-        try {
-          & $env:CHROME_PATH "--pack-extension=$stagingDirectory" "--pack-extension-key=$keyPath" "--no-first-run" "--disable-background-mode"
-          if ($LASTEXITCODE -ne 0) {
-            throw "Chrome CRX packaging failed with exit code $LASTEXITCODE"
-          }
-          if (!(Test-Path $crxPath)) {
-            throw "Chrome did not create the expected CRX: $crxPath"
-          }
-          Copy-Item -LiteralPath $crxPath -Destination $outputPath
-          Write-Host "Created signed package: $outputPath"
-        } finally {
-          Remove-Item -Force -ErrorAction SilentlyContinue $keyPath
-        }
+      uses: cardinalby/webext-buildtools-chrome-crx-action@200e7173cbdb5acb91d381cf9f7a30080b025047 # v2.0.3
+      with:
+        zipFilePath: eslint/WebToEpub${{ steps.crx-key.outputs.version }}.zip
+        crxFilePath: eslint/WebToEpub${{ steps.crx-key.outputs.version }}.crx
+        privateKey: ${{ secrets.CHROMIUM_EXTENSION_PRIVATE_KEY }}
     
     - name: commit/ push git changes
       shell: cmd
