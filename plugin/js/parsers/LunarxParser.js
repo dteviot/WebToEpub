@@ -1,7 +1,7 @@
-parserFactory.register("lunarx.to", () => new LunarxParser());
+parserFactory.register("lunarx.cz", () => new LunarxParser());
 
-const LUNARX_API_URL = "https://api.lunarx.to/api";
-const LUNARX_SITE_URL = "https://lunarx.to";
+const LUNARX_API_URL = "https://api.lunarx.cz/api";
+const LUNARX_SITE_URL = "https://lunarx.cz";
 const LUNARX_CONTENT_SELECTOR = "div.font-mono.leading-relaxed.select-none";
 const LUNARX_MINIMUM_THROTTLE_MS = 3_000;
 const LUNARX_CONTENT_TIMEOUT_MS = 30_000;
