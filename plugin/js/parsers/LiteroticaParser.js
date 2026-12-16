@@ -290,6 +290,14 @@ class LiteroticaParser extends Parser {
         return content;
     }
 
+    removeUnwantedElementsFromContentElement(element) {
+        super.removeUnwantedElementsFromContentElement(element);
+        // Literotica's hydration markers are invalid in EPUB 2 XHTML.
+        for (const node of element.querySelectorAll("[data-hk]")) {
+            node.removeAttribute("data-hk");
+        }
+    }
+
     findChapterTitle(dom) {
         return dom.querySelector("h1");
     }
