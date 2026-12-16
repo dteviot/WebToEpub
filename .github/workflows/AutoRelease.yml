@@ -112,11 +112,13 @@ jobs:
         "version=$version" >> $env:GITHUB_OUTPUT
 
     - name: Create signed Chromium CRX
-      uses: cardinalby/webext-buildtools-chrome-crx-action@200e7173cbdb5acb91d381cf9f7a30080b025047 # v2.0.3
+      uses: cardinalby/webext-buildtools-chrome-crx-action@200e7173cbdb5acb91d381cf9f7a30080b025047 # v2.0.3 
       with:
         zipFilePath: eslint/WebToEpub${{ steps.extension-version.outputs.version }}.zip
         crxFilePath: eslint/WebToEpub${{ steps.extension-version.outputs.version }}.crx
         privateKey: ${{ secrets.CHROMIUM_EXTENSION_PRIVATE_KEY }}
+        updateXmlPath: testdata/updates.xml
+        updateXmlCodebaseUrl: https://github.com/kevin01523/WebToEpub/releases/download/developer-build/WebToEpub${{ steps.extension-version.outputs.version }}.crx
 
     - name: commit/ push git changes
       shell: cmd
@@ -125,10 +127,11 @@ jobs:
         set /p var_build=<new_version.txt
         git status
         git add plugin/manifest.json
+        git add testdata/updates.xml  
         git commit -m "Auto version bump for Version %var_build%"
         git push
         git rev-parse --verify HEAD > commit_sha.txt
-
+# commenting this to test update 
     - name: Release latest developer build
       shell: cmd
       run: |
