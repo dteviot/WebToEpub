@@ -847,7 +847,7 @@ Don't forget to give the project a star! Thanks again!
     <li>Sergii Pravdzivyi</li>
     <li>Sickan90</li>
     <li>snnsnn</li>
-    <li>sonicglide (Literotica parser fixes developed mostly with OpenAI Codex)</li>
+    <li>sonicglide</li>
     <li>Synteresis</li>
     <li>thanhlouis</li>
     <li>Tom Goetz</li>
