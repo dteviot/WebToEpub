@@ -42,20 +42,18 @@ class CherrymistParser extends Parser {
     }
 
     async fetchChapter(url) {
-        let htmlSelector = ".rich-content";
-
         let document = await this.tabLoader.openChapterInTab(new URL(url), {
             timeoutMs: 30000,
             makeTabActive: true,
             customCaptureScript: {
                 script: this.waitForChapterHtml,
                 args: {
-                    selector: htmlSelector
+                    selector: ".cm-reader-body > .rich-content"
                 },
             },
         });
 
-        let chapterHtml = document.querySelector(htmlSelector).innerHTML;
+        let chapterHtml = document.querySelector(".rich-content").innerHTML;
 
         return this.buildChapter(chapterHtml, url);
     }
@@ -91,12 +89,10 @@ class CherrymistParser extends Parser {
             function checkContent() {
                 const content = document.querySelector(selector);
                 if (!content?.textContent.trim()) {
-                    console.log(content);
                     return;
                 }
 
                 const html = content.outerHTML;
-                console.log(content);
 
                 observer.disconnect();
                 resolve(html);
