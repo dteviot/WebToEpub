@@ -5,48 +5,139 @@ parserFactory.register("oceanstale.com", () => new OceanstaleParser());
 class OceanstaleParser extends Parser {
     constructor() {
         super();
+        this.minimumThrottle = 1000;
     }
 
-    async getChapterUrls(dom) {
-        let menu = dom.querySelector("ul.chapter-list");
-        return util.hyperlinksToChapterList(menu).reverse();
+    async getChapterUrls(dom, chapterUrlsUI) {
+        let chapters = await this.getChapterUrlsFromMultipleTocPages(
+            dom,
+            OceanstaleParser.extractPartialChapterList,
+            OceanstaleParser.getUrlsOfTocPages,
+            chapterUrlsUI
+        );
+        let tocOrder = dom.querySelector("#novel-toc")?.getAttribute("data-order");
+        if (tocOrder?.toUpperCase() === "DESC") {
+            chapters.reverse();
+        }
+        return chapters;
+    }
+
+    static extractPartialChapterList(dom) {
+        let items = [...dom.querySelectorAll("#novel-toc-list .chapter-item-improved")];
+        if (items.length > 0) {
+            let chapters = [];
+            for (let item of items) {
+                let link = item.querySelector("a[href]");
+                if (!link) {
+                    continue;
+                }
+                let titleEl = item.querySelector(".jt-toc-title");
+                let title = (titleEl?.getAttribute("title") || titleEl?.textContent || link.textContent || "").trim();
+                let isLocked = item.classList.contains("is-locked")
+                    || item.classList.contains("locked")
+                    || item.getAttribute("data-locked") === "true"
+                    || item.querySelector(".jt-lock-badge, .chapter-locked, [data-locked='true']") !== null;
+                chapters.push({
+                    sourceUrl: link.href,
+                    title,
+                    isIncludeable: !isLocked
+                });
+            }
+            return chapters;
+        }
+        let legacyMenu = dom.querySelector("ul.chapter-list");
+        return legacyMenu ? util.hyperlinksToChapterList(legacyMenu).reverse() : [];
+    }
+
+    static getUrlsOfTocPages(dom) {
+        let urls = [];
+        let seen = new Set();
+        let currentUrl = new URL(dom.baseURI);
+        currentUrl.hash = "";
+        seen.add(currentUrl.href);
+
+        let options = [...dom.querySelectorAll("nav.jt-pagination select.jt-page-jump option[data-jt-url]")];
+        if (options.length > 0) {
+            for (let opt of options) {
+                if (opt.selected) {
+                    continue;
+                }
+                let rawUrl = opt.getAttribute("data-jt-url");
+                if (!rawUrl) {
+                    continue;
+                }
+                let u = new URL(rawUrl, dom.baseURI);
+                u.hash = "";
+                if (!seen.has(u.href)) {
+                    seen.add(u.href);
+                    urls.push(u.href);
+                }
+            }
+            return urls;
+        }
+
+        let pageLinks = [...dom.querySelectorAll("nav.jt-pagination a[data-jt-page]")];
+        let maxPage = pageLinks.reduce((max, a) => {
+            let p = parseInt(a.getAttribute("data-jt-page"), 10);
+            return Number.isFinite(p) && p > max ? p : max;
+        }, 1);
+        for (let p = 2; p <= maxPage; p++) {
+            let u = new URL(dom.baseURI);
+            u.searchParams.set("toc_page", String(p));
+            u.hash = "";
+            if (!seen.has(u.href)) {
+                seen.add(u.href);
+                urls.push(u.href);
+            }
+        }
+        return urls;
     }
 
     findContent(dom) {
-        return dom.querySelector("article");
+        return dom.querySelector("div.chapter-content div.protected-content")
+            || dom.querySelector("div.chapter-content")
+            || dom.querySelector("article");
     }
 
     findChapterTitle(dom) {
-        return dom.querySelector("h1.title");
+        return dom.querySelector("div.chapter-header h1, h1.title, h1");
     }
 
     removeUnwantedElementsFromContentElement(element) {
         util.removeChildElementsMatchingSelector(element,
-            ".chapter-nav, #chapter-dropdown, .darkmode-toggle-container, #font-size-controls, .post-navigation");
+            ".support-line, .jt-asks, .chapter-bottom-nav, .chapter-nav, #chapter-dropdown, .darkmode-toggle-container, #font-size-controls, .post-navigation");
         super.removeUnwantedElementsFromContentElement(element);
     }
 
+    extractTitleImpl(dom) {
+        return dom.querySelector(".jt-novel-details h1, h1");
+    }
+
     findCoverImageUrl(dom) {
-        return util.getFirstImgSrc(dom, ".bs-blog-thumb");
+        return util.getFirstImgSrc(dom, ".jt-novel-cover-col")
+            || util.getFirstImgSrc(dom, ".bs-blog-thumb");
     }
 
     extractAuthor(dom) {
-        let author = dom.querySelector(".bs-author");
-        return author?.textContent.trim().replace(/^By\s+/i, "") ?? super.extractAuthor(dom);
+        let author = dom.querySelector(".jt-novel-author, .bs-author");
+        return author?.textContent.trim().replace(/^By\s+/i, "") || super.extractAuthor(dom);
     }
 
     extractSubject(dom) {
-        return [...dom.querySelectorAll(".blogdata-tags.tag-links a")]
+        let tags = [...dom.querySelectorAll(".jt-novel-details a[href*='/genre/'], .jt-novel-details a[href*='/tag/'], .blogdata-tags.tag-links a")]
             .map(a => a.textContent.trim())
-            .join(", ");
+            .filter(Boolean);
+        return [...new Set(tags)].join(", ");
     }
 
     getInformationEpubItemChildNodes(dom) {
-        return [...dom.querySelectorAll("article p")];
+        let synopsis = [...dom.querySelectorAll(".jt-hero-synopsis p")]
+            .filter(p => p.textContent.trim().length > 0);
+        return synopsis.length > 0 ? synopsis : [...dom.querySelectorAll("article p")];
     }
 
     extractDescription(dom) {
-        return [...dom.querySelectorAll("article p")]
+        return this.getInformationEpubItemChildNodes(dom)
             .map(p => p.textContent.trim())
             .filter(text => text.length > 0)
             .join("\n\n");

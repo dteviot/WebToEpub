@@ -9,6 +9,7 @@ class FictionliveParser extends Parser {
         this.minimumThrottle = 1000;
         this.storyData = null;
         this.chapterTitles = new Map();
+        this.specialBookmarkIds = new Set();
     }
 
     extractStoryId(urlString) {
@@ -48,6 +49,9 @@ class FictionliveParser extends Parser {
         const MAX_TIMESTAMP = 9999999999999998;
         let chapters = [];
         this.chapterTitles.clear();
+        this.specialBookmarkIds = new Set(
+            specialBookmarks.map(bm => bm.id).filter(Boolean)
+        );
 
         let addChapter = (sourceUrl, title) => {
             this.chapterTitles.set(sourceUrl, title);
@@ -100,6 +104,13 @@ class FictionliveParser extends Parser {
         return this.buildChapter(chunks, url);
     }
 
+    isAppendixChunk(chunk) {
+        return Boolean(
+            chunk?.t?.startsWith("#special")
+            || (chunk?._id && this.specialBookmarkIds.has(chunk._id))
+        );
+    }
+
     buildChapter(chunks, url) {
         let newDoc = Parser.makeEmptyDocForContent(url);
         let chapterTitle = this.chapterTitles.get(url);
@@ -109,7 +120,11 @@ class FictionliveParser extends Parser {
             newDoc.content.appendChild(heading);
         }
 
+        let isAppendix = url.includes("/appendixChapter/");
         for (let chunk of chunks) {
+            if (!isAppendix && this.isAppendixChunk(chunk)) {
+                continue;
+            }
             if (chunk.nt === "chapter" && chunk.b) {
                 let sanitized = util.sanitize(chunk.b);
                 util.moveChildElements(sanitized.body, newDoc.content);
