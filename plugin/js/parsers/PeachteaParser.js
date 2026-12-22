@@ -5,16 +5,15 @@ parserFactory.register("peachtea.agency", () => new PeachteaParser());
 
 class PeachteaParser extends Parser {
     static BASE_URL = "https://peachtea.agency";
-    static BOOK_DECRYPT_SECRET = "kVX2ZdwXlrcIkgVxGV7SOfoh4xHj6utX";
-    static DEFAULT_CHAPTER_ACTION_ID = "70d292c07efaccd3527dddb6bbaa1765eb8ec3bbcc";
 
     constructor() {
         super();
-        this.minimumThrottle = 2000;
+        this.minimumThrottle = 10000;
         this.bookData = null;
+        this.bookDecryptConfig = null;
         this.accessToken = null;
         this.refreshToken = null;
-        this.chapterActionId = PeachteaParser.DEFAULT_CHAPTER_ACTION_ID;
+        this.chapterActionId = null;
     }
 
     extractBookId(urlString) {
@@ -61,16 +60,71 @@ class PeachteaParser extends Parser {
         return bytes;
     }
 
-    static async decryptBookPayload(ivHex, contentHex) {
+    static extractChunkPathsFromHtml(html) {
+        let matches = [...(html || "").matchAll(/\/_next\/static\/chunks\/[A-Za-z0-9_-]+\.js/g)]
+            .map(m => m[0]);
+        return [...new Set(matches)];
+    }
+
+    static extractChunkPathsFromDom(dom) {
+        let paths = new Set();
+        for (let el of dom.querySelectorAll("script[src*='/_next/static/chunks/'], link[href*='/_next/static/chunks/']")) {
+            let raw = el.getAttribute("src") || el.getAttribute("href") || "";
+            let match = raw.match(/\/_next\/static\/chunks\/[A-Za-z0-9_-]+\.js/);
+            if (match) {
+                paths.add(match[0]);
+            }
+        }
+        return [...paths];
+    }
+
+    static parseBookDecryptConfigFromJs(js) {
+        if (!js || !js.includes("pbkdf2Sync") || !js.includes("createDecipheriv")) {
+            return null;
+        }
+        let secretMatch = js.match(/function\([^,]+,\s*[A-Za-z0-9_$]+=["']([^"']+)["']\)[^}]*pbkdf2Sync/)
+            || js.match(/["']([A-Za-z0-9_-]{16,64})["'][^;]{0,200}pbkdf2Sync/);
+        if (!secretMatch) {
+            return null;
+        }
+        let saltMatch = js.match(/pbkdf2Sync\([^,]+,\s*["']([^"']+)["']/);
+        return {
+            secret: secretMatch[1],
+            salt: saltMatch ? saltMatch[1] : "salt"
+        };
+    }
+
+    async discoverBookDecryptConfig(chunkPaths) {
+        if (this.bookDecryptConfig) {
+            return this.bookDecryptConfig;
+        }
+        const batchSize = 6;
+        for (let i = 0; i < chunkPaths.length; i += batchSize) {
+            let batch = chunkPaths.slice(i, i + batchSize);
+            let texts = await Promise.all(
+                batch.map(p => HttpClient.fetchText(`${PeachteaParser.BASE_URL}${p}`).catch(() => ""))
+            );
+            for (let js of texts) {
+                let cfg = PeachteaParser.parseBookDecryptConfigFromJs(js);
+                if (cfg) {
+                    this.bookDecryptConfig = cfg;
+                    return cfg;
+                }
+            }
+        }
+        throw new Error("Could not dynamically discover book decryption secret from peachtea.agency scripts.");
+    }
+
+    static async decryptBookPayload(ivHex, contentHex, decryptConfig) {
         let iv = PeachteaParser.hexToBytes(ivHex);
         let ciphertext = PeachteaParser.hexToBytes(contentHex);
-        if (!iv || !ciphertext) {
+        if (!iv || !ciphertext || !decryptConfig?.secret) {
             throw new Error("Invalid encrypted book payload.");
         }
         let encoder = new TextEncoder();
         let keyMaterial = await crypto.subtle.importKey(
             "raw",
-            encoder.encode(PeachteaParser.BOOK_DECRYPT_SECRET),
+            encoder.encode(decryptConfig.secret),
             "PBKDF2",
             false,
             ["deriveKey"]
@@ -78,7 +132,7 @@ class PeachteaParser extends Parser {
         let aesKey = await crypto.subtle.deriveKey(
             {
                 name: "PBKDF2",
-                salt: encoder.encode("salt"),
+                salt: encoder.encode(decryptConfig.salt || "salt"),
                 iterations: 1000,
                 hash: "SHA-512"
             },
@@ -145,7 +199,7 @@ class PeachteaParser extends Parser {
         return stream.slice(start, start + byteLen);
     }
 
-    static async extractBookDataFromHtml(html) {
+    static extractEncryptedBookPayloadFromHtml(html) {
         let stream = PeachteaParser.extractRscStreamFromHtml(html);
         if (!stream) {
             return null;
@@ -159,18 +213,29 @@ class PeachteaParser extends Parser {
         if (!contentHex) {
             return null;
         }
-        return PeachteaParser.decryptBookPayload(ivHex, contentHex);
+        return { ivHex, contentHex };
     }
 
-    static extractBookDataFromDom(dom) {
+    async extractBookDataFromHtml(html, extraChunkPaths = []) {
+        let encrypted = PeachteaParser.extractEncryptedBookPayloadFromHtml(html);
+        if (!encrypted) {
+            return null;
+        }
+        let chunkPaths = [...new Set([...extraChunkPaths, ...PeachteaParser.extractChunkPathsFromHtml(html)])];
+        let decryptConfig = await this.discoverBookDecryptConfig(chunkPaths);
+        return PeachteaParser.decryptBookPayload(encrypted.ivHex, encrypted.contentHex, decryptConfig);
+    }
+
+    async extractBookDataFromDom(dom) {
         let scripts = [...dom.querySelectorAll("script")]
             .map(s => s.textContent || "")
             .filter(t => t.includes("__next_f.push"))
             .join("\n");
         if (!scripts) {
-            return Promise.resolve(null);
+            return null;
         }
-        return PeachteaParser.extractBookDataFromHtml(scripts);
+        let chunkPaths = PeachteaParser.extractChunkPathsFromDom(dom);
+        return this.extractBookDataFromHtml(scripts, chunkPaths);
     }
 
     async loadBookData(dom) {
@@ -181,11 +246,11 @@ class PeachteaParser extends Parser {
         if (this.bookData && String(this.bookData.book?.id) === bookId) {
             return this.bookData;
         }
-        let data = await PeachteaParser.extractBookDataFromDom(dom);
+        let data = await this.extractBookDataFromDom(dom);
         if (!data || String(data.book?.id) !== bookId) {
             let bookUrl = `${PeachteaParser.BASE_URL}/books/${bookId}`;
             let html = await HttpClient.fetchText(bookUrl);
-            data = await PeachteaParser.extractBookDataFromHtml(html);
+            data = await this.extractBookDataFromHtml(html);
         }
         if (!data || !data.book) {
             throw new Error(`Could not load book data for book ID ${bookId}.`);
@@ -289,21 +354,25 @@ class PeachteaParser extends Parser {
 
     async discoverChapterActionId(chapterUrl) {
         let html = await HttpClient.fetchText(chapterUrl);
-        let chunkUrls = [...html.matchAll(/\/_next\/static\/chunks\/[A-Za-z0-9_-]+\.js/g)]
-            .map(m => m[0]);
-        let uniqueChunks = [...new Set(chunkUrls)];
-        for (let chunkPath of uniqueChunks) {
-            let js = await HttpClient.fetchText(`${PeachteaParser.BASE_URL}${chunkPath}`);
-            if (!js.includes("/view") || !js.includes("createServerReference")) {
-                continue;
-            }
-            let match = js.match(/createServerReference\)\("([0-9a-f]{32,64})",[^,]+,void 0,[^,]+,"default"\)/);
-            if (match) {
-                this.chapterActionId = match[1];
-                return this.chapterActionId;
+        let uniqueChunks = PeachteaParser.extractChunkPathsFromHtml(html);
+        const batchSize = 6;
+        for (let i = 0; i < uniqueChunks.length; i += batchSize) {
+            let batch = uniqueChunks.slice(i, i + batchSize);
+            let texts = await Promise.all(
+                batch.map(p => HttpClient.fetchText(`${PeachteaParser.BASE_URL}${p}`).catch(() => ""))
+            );
+            for (let js of texts) {
+                if (!js.includes("/view") || !js.includes("createServerReference")) {
+                    continue;
+                }
+                let match = js.match(/createServerReference\)\("([0-9a-f]{32,64})",[^,]+,void 0,[^,]+,"default"\)/);
+                if (match) {
+                    this.chapterActionId = match[1];
+                    return this.chapterActionId;
+                }
             }
         }
-        return this.chapterActionId;
+        throw new Error(`Could not dynamically discover chapter server action ID from ${chapterUrl}.`);
     }
 
     static parseFlightResponse(text) {
@@ -358,7 +427,30 @@ class PeachteaParser extends Parser {
         return payload;
     }
 
+    isCustom200Error(response) {
+        if (typeof response !== "string") {
+            return false;
+        }
+        let payload = PeachteaParser.parseFlightResponse(response);
+        return payload?.result?.status === 429
+            || payload?.result?.body?.status === 429;
+    }
+
+    setCustom200ErrorResponse(url, wrapOptions) {
+        return {
+            url,
+            wrapOptions,
+            response: {
+                url,
+                status: 429
+            }
+        };
+    }
+
     async fetchChapterAction(url, bookId, uid, token, allowRediscover = true) {
+        if (!this.chapterActionId) {
+            await this.discoverChapterActionId(url);
+        }
         let actionResponse = await HttpClient.fetchText(url, {
             method: "POST",
             credentials: "include",
@@ -367,7 +459,8 @@ class PeachteaParser extends Parser {
                 "Content-Type": "text/plain;charset=UTF-8",
                 "Next-Action": this.chapterActionId
             },
-            body: JSON.stringify([bookId, uid, token])
+            body: JSON.stringify([bookId, uid, token]),
+            parser: this
         });
 
         let payload = PeachteaParser.parseFlightResponse(actionResponse);
