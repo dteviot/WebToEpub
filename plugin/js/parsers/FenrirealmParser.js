@@ -363,10 +363,11 @@ class FenrirealmParser extends Parser {
             if (readerHasNoText) {
                 return true;
             }
+            const lowerText = reader.textContent.toLowerCase();
             const accessIsBeingVerified =
-                reader.textContent.includes("Verifying access");
-            const humanConfirmationIsRequired = reader.textContent.includes(
-                "Confirm you're human to continue reading",
+                lowerText.includes("verifying access");
+            const humanConfirmationIsRequired = lowerText.includes(
+                "confirm you're human to continue reading",
             );
             const verificationIsPending =
                 accessIsBeingVerified || humanConfirmationIsRequired;
