@@ -314,6 +314,10 @@ class NovelpingParser extends NovelbinParser {
         return "NovelPing";
     }
 
+    findChapterTitle(dom) {
+        return dom.querySelector("a.chr-title .chr-text, a.chr-title") || super.findChapterTitle(dom);
+    }
+
     removeUnwantedElementsFromContentElement(element) {
         util.removeChildElementsMatchingSelector(element, ".js-ad-slot");
         super.removeUnwantedElementsFromContentElement(element);
@@ -321,6 +325,11 @@ class NovelpingParser extends NovelbinParser {
 }
 
 class NovelfullNetParser extends NovelfullParser {
+    constructor() {
+        super();
+        this.minimumThrottle = 3000;
+    }
+
     getInformationEpubItemChildNodes(dom) {
         let nodes = [...dom.querySelectorAll(".m-book1 .txt, #novel-summary-inner")];
         return nodes.length > 0 ? nodes : super.getInformationEpubItemChildNodes(dom);
@@ -357,7 +366,7 @@ class NovelfullNetParser extends NovelfullParser {
     }
 
     findChapterTitle(dom) {
-        return dom.querySelector("span.chapter-heading-text").textContent;
+        return dom.querySelector("span.chapter-heading-text")?.textContent || super.findChapterTitle(dom);
     }
 
     findCoverImageUrl(dom) {

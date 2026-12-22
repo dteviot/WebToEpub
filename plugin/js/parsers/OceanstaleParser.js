@@ -33,10 +33,18 @@ class OceanstaleParser extends Parser {
                 }
                 let titleEl = item.querySelector(".jt-toc-title");
                 let title = (titleEl?.getAttribute("title") || titleEl?.textContent || link.textContent || "").trim();
-                let isLocked = item.classList.contains("is-locked")
+                let isOwned = item.querySelector(".jt-row-owned, .jt-just-unlocked") !== null;
+                let isLocked = !isOwned && (
+                    item.classList.contains("has-row-unlock")
+                    || item.classList.contains("chapter-paid")
+                    || item.classList.contains("is-locked")
                     || item.classList.contains("locked")
+                    || item.hasAttribute("data-jt-unlock")
+                    || link.hasAttribute("data-jt-unlock")
+                    || link.hasAttribute("data-cost")
                     || item.getAttribute("data-locked") === "true"
-                    || item.querySelector(".jt-lock-badge, .chapter-locked, [data-locked='true']") !== null;
+                    || item.querySelector("[data-jt-unlock], .jt-row-unlock, .jt-row-price, .jt-lock-badge, .chapter-locked, [data-locked='true']") !== null
+                );
                 chapters.push({
                     sourceUrl: link.href,
                     title,

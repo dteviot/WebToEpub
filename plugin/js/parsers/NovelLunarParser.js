@@ -10,6 +10,7 @@ parserFactory.registerUrlRule(
 class NovelLunarParser extends Parser {
     constructor() {
         super();
+        this.minimumThrottle = 2000;
     }
 
     static urlMeetsSelectionCriteria(url) {
@@ -70,7 +71,7 @@ class NovelLunarParser extends Parser {
         return tags.map(e => e.textContent.trim()).join(", ");
     }
     extractDescription(dom) {
-        return dom.querySelector("p.text-gray-600:nth-child(1)").textContent.trim();
+        return dom.querySelector("p.text-gray-600:nth-child(1)")?.textContent?.trim() || "";
     }
     findChapterTitle(dom) {
         // typical implementation is find node with the Title
@@ -79,6 +80,6 @@ class NovelLunarParser extends Parser {
     }
     findCoverImageUrl(dom) {
         // Most common implementation is get first image in specified container. e.g.
-        return util.getFirstImgSrc(dom, "div[class*='aspect-[3/4]'] > img");
+        return util.getFirstImgSrc(dom, "div[class*='aspect-[3/4]']");
     }
 }
