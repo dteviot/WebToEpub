@@ -220,12 +220,23 @@ class NovelPhoenixParser extends LightNovelWorldParser {
         super();
     }
 
+    async getChapterUrls(dom, chapterUrlsUI) {
+        let baseUrl = dom.baseURI.replace(/\/+$/, "");
+        if (!baseUrl.endsWith("/chapters")) {
+            dom = (await HttpClient.wrapFetch(baseUrl + "/chapters")).responseXML;
+        }
+        return super.getChapterUrls(dom, chapterUrlsUI);
+    }
+
     getUrlsOfTocPages(dom) {
         let urls = [];
-        let paginateUrls = [...dom.querySelectorAll("[aria-label='Chapter range']>option")].map(a => a.value);
+        let paginateUrls = [...dom.querySelectorAll("[aria-label='Chapter range']>option")]
+            .map(a => a.value)
+            .filter(Boolean);
         if (0 < paginateUrls.length) {
             let maxPage = this.maxPageId(paginateUrls);
-            let url = new URL(paginateUrls[0]);
+            let url = new URL(paginateUrls[0], dom.baseURI);
+            url.protocol = new URL(dom.baseURI).protocol;
             for (let i = 2; i <= maxPage; ++i) {
                 url.searchParams.set("page", i);
                 urls.push(url.href);
