@@ -319,6 +319,7 @@ class NovelpingParser extends NovelbinParser {
     }
 
     removeUnwantedElementsFromContentElement(element) {
+        util.removeElements(element.querySelectorAll("[style*=\"display:none\"], [hidden=\"\"]"));
         util.removeChildElementsMatchingSelector(element, ".js-ad-slot");
         super.removeUnwantedElementsFromContentElement(element);
     }
