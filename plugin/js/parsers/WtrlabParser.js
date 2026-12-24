@@ -6,13 +6,14 @@ class WtrlabParser extends Parser {
     constructor() {
         super();
         this.minimumThrottle = 12000;
+        this.rawDecryptKey = null;
     }
 
     populateUIImpl() {
         document.getElementById("removeChapterNumberRow").hidden = false; 
         // raw download no longer supported as the raw text is encoded and i don't know how.
         // leaving old code in case it gets solved.
-        // document.getElementById("selectTranslationAiRow").hidden = false;
+        document.getElementById("selectTranslationAiRow").hidden = false;
         document.getElementById("selectRetryLongerRow").hidden = false;  
     }
 
@@ -66,7 +67,8 @@ class WtrlabParser extends Parser {
         }
         return chapters.chapters.map(a => ({
             sourceUrl: "https://wtr-lab.com/"+language+"/novel/"+id+"/"+slug+"/chapter-"+a.order, 
-            title: (document.getElementById("removeChapterNumberCheckbox").checked)?a.title:a.order+": "+a.title
+            title: (document.getElementById("removeChapterNumberCheckbox").checked)?a.title:a.order+": "+a.title,
+            isIncludeable: !a.locked
         }));
     }
 
@@ -126,6 +128,73 @@ class WtrlabParser extends Parser {
         return super.extractAuthor(dom);
     }
 
+    static base64ToBytes(b64) {
+        let binary = atob(b64);
+        let bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i);
+        }
+        return bytes;
+    }
+
+    static parseRawDecryptKeyFromJs(js) {
+        if (!js || !js.includes("arr:") || !js.includes("AES-GCM")) {
+            return null;
+        }
+        let match = js.match(/\.encode\(["']([A-Za-z0-9_-]{32,})["']\.slice\(0,\s*32\)\)/)
+            || js.match(/\.encode\(["']([A-Za-z0-9_-]{32})["']\)/);
+        return match ? match[1].slice(0, 32) : null;
+    }
+
+    async discoverRawDecryptKey(chapterUrl) {
+        if (this.rawDecryptKey) {
+            return this.rawDecryptKey;
+        }
+        let html = await HttpClient.fetchText(chapterUrl);
+        let chunkPaths = [...new Set(
+            [...html.matchAll(/\/_next\/static\/chunks\/[^"\\]+\.js/g)].map(m => m[0])
+        )];
+        const batchSize = 6;
+        for (let i = 0; i < chunkPaths.length; i += batchSize) {
+            let batch = chunkPaths.slice(i, i + batchSize);
+            let texts = await Promise.all(
+                batch.map(p => HttpClient.fetchText(`https://wtr-lab.com${p}`).catch(() => ""))
+            );
+            for (let js of texts) {
+                let key = WtrlabParser.parseRawDecryptKeyFromJs(js);
+                if (key) {
+                    this.rawDecryptKey = key;
+                    return key;
+                }
+            }
+        }
+        throw new Error("Could not dynamically discover wtr-lab.com raw chapter decryption key.");
+    }
+
+    async decryptEncodedField(value, chapterUrl) {
+        if (typeof value !== "string" || (!value.startsWith("arr:") && !value.startsWith("str:"))) {
+            return value;
+        }
+        let isArray = value.startsWith("arr:");
+        let parts = value.slice(4).split(":");
+        if (parts.length !== 3) {
+            throw new Error("Invalid encrypted wtr-lab chapter format.");
+        }
+        let iv = WtrlabParser.base64ToBytes(parts[0]);
+        let tag = WtrlabParser.base64ToBytes(parts[1]);
+        let ciphertext = WtrlabParser.base64ToBytes(parts[2]);
+        let combined = new Uint8Array(ciphertext.length + tag.length);
+        combined.set(ciphertext);
+        combined.set(tag, ciphertext.length);
+
+        let secret = await this.discoverRawDecryptKey(chapterUrl);
+        let keyBytes = new TextEncoder().encode(secret.slice(0, 32));
+        let aesKey = await crypto.subtle.importKey("raw", keyBytes, { name: "AES-GCM" }, false, ["decrypt"]);
+        let plainBuffer = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, aesKey, combined);
+        let decoded = new TextDecoder("utf-8").decode(plainBuffer);
+        return isArray ? JSON.parse(decoded) : decoded;
+    }
+
     async fetchChapter(url) {
         let leaves = url.split("/");
         let novelIndex = leaves.indexOf("novel");
@@ -135,10 +204,11 @@ class WtrlabParser extends Parser {
         let chapter = chapterPart.startsWith("chapter-")
             ? chapterPart.slice(8)
             : chapterPart;
+        let useRawWeb = Boolean(document.getElementById("selectTranslationAiCheckbox")?.checked);
         let fetchUrl = "https://wtr-lab.com/api/reader/get";
         let formData = 
             {
-                "translate":"ai",
+                "translate": useRawWeb ? "web" : "ai",
                 "language":language,
                 "raw_id":id,
                 "chapter_no":chapter,
@@ -153,7 +223,18 @@ class WtrlabParser extends Parser {
             parser: this
         };
         let json = (await HttpClient.fetchJson(fetchUrl, options)).json;
-        let contentjson = (await HttpClient.fetchJson("https://wtr-lab.com"+json.content_url)).json;
+        let contentjson = json.content_url
+            ? (await HttpClient.fetchJson("https://wtr-lab.com"+json.content_url)).json
+            : json;
+        if (contentjson?.data?.data) {
+            let inner = contentjson.data.data;
+            if (typeof inner.body === "string" && (inner.body.startsWith("arr:") || inner.body.startsWith("str:"))) {
+                inner.body = await this.decryptEncodedField(inner.body, url);
+            }
+            if (typeof inner.title === "string" && (inner.title.startsWith("arr:") || inner.title.startsWith("str:"))) {
+                inner.title = await this.decryptEncodedField(inner.title, url);
+            }
+        }
         return this.buildChapter(contentjson, url);
     }
     
@@ -161,7 +242,7 @@ class WtrlabParser extends Parser {
         if (response.json?.code == "CHAPTER_LOCKED") {
             return true;
         }
-        if (response.json?.content_url?false:true) {
+        if (!response.json?.content_url && !response.json?.data?.data?.body) {
             return true;
         }
         if (response.json.requireTurnstile) {
