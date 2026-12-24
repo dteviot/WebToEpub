@@ -355,7 +355,7 @@ class FetchResponseHandler {
 
     responseToHtml(response) {
         return response.arrayBuffer().then(function(rawBytes) {
-            let data = this.makeTextDecoder(response).decode(rawBytes);
+            let data = this.makeTextDecoder(response, rawBytes).decode(rawBytes);
             let html = new DOMParser().parseFromString(data, "text/html");
             util.setBaseTag(this.response.url, html);
             this.responseXML = html;
@@ -383,12 +383,37 @@ class FetchResponseHandler {
         }.bind(this));
     }
 
-    makeTextDecoder(response) {
-        let utflabel = this.charsetFromHeaders(response.headers);
+    makeTextDecoder(response, rawHtml) {
+        let fallback = (rawHtml == null)
+            ? FetchResponseHandler.DEFAULT_CHARSET
+            : this.charsetFromMetaTag(rawHtml);
+        let utflabel = this.charsetFromHeaders(response.headers, fallback);
         return new TextDecoder(utflabel);
     }
 
-    charsetFromHeaders(headers) {
+    // For pages (e.g. old MS Word exports) that only declare their charset in a <meta> tag
+    charsetFromMetaTag(rawHtml) {
+        let start = new Uint8Array(rawHtml.slice(0, FetchResponseHandler.META_SCAN_BYTES));
+        let hasUtf8Bom = start[0] === 0xEF && start[1] === 0xBB && start[2] === 0xBF;
+        if (!hasUtf8Bom) {
+            // the tags we want are ASCII, so any single byte decoding will find them
+            let dom = new DOMParser().parseFromString(new TextDecoder("windows-1252").decode(start), "text/html");
+            for (let meta of dom.querySelectorAll("meta[charset], meta[http-equiv='content-type' i]")) {
+                let label = meta.getAttribute("charset")
+                    ?? meta.getAttribute("content")?.match(/charset\s*=\s*["']?([^\s;"']+)/i)?.[1];
+                try {
+                    let encoding = new TextDecoder(label ?? "").encoding;
+                    // a page whose meta tag could be read as ASCII is not really UTF-16
+                    return encoding.startsWith("utf-16") ? FetchResponseHandler.DEFAULT_CHARSET : encoding;
+                } catch {
+                    // missing or unknown label, try the next tag
+                }
+            }
+        }
+        return FetchResponseHandler.DEFAULT_CHARSET;
+    }
+
+    charsetFromHeaders(headers, fallback = FetchResponseHandler.DEFAULT_CHARSET) {
         let contentType = headers.get("Content-Type");
         if (!util.isNullOrEmpty(contentType)) {
             let pieces = contentType.toLowerCase().split("charset=");
@@ -396,10 +421,11 @@ class FetchResponseHandler {
                 return pieces[1].split(";")[0].replace(/"/g, "").trim();
             }
         }
-        return FetchResponseHandler.DEFAULT_CHARSET;
+        return fallback;
     }
 }
 FetchResponseHandler.DEFAULT_CHARSET = "utf-8";
+FetchResponseHandler.META_SCAN_BYTES = 8192;
 
 class FetchJsonResponseHandler extends FetchResponseHandler {
     constructor() {
