@@ -1,6 +1,7 @@
 "use strict";
 
 parserFactory.register("listnovel.com", () => new MadaraParser());
+parserFactory.register("bcatranslation.com", () => new BcatranslationParser());
 //dead url
 parserFactory.register("readwebnovel.xyz", () => new MadaraParser());
 parserFactory.register("wuxiaworld.site", () => new MadaraParser());
@@ -179,5 +180,59 @@ class KdtnovelsParser extends MadaraParser {
             return url;
         }
         return super.findCoverImageUrl(dom);
+    }
+}
+
+class BcatranslationParser extends MadaraParser {
+    async getChapterUrls(dom, chapterUrlsUI) {
+        let baseAjaxUrl = dom.baseURI.split("?")[0].replace(/\/?$/, "/ajax/chapters/");
+        let tocDom = dom;
+        let chapters = this.extractPartialChapterList(tocDom);
+        if (chapters.length === 0) {
+            let xhr = await HttpClient.wrapFetch(baseAjaxUrl, { fetchOptions: { method: "POST" } });
+            tocDom = xhr.responseXML;
+            chapters = this.extractPartialChapterList(tocDom);
+        }
+
+        let maxPage = this.getMaxTocPage(tocDom);
+        if (maxPage > 1) {
+            let urlsOfTocPages = [];
+            for (let page = 2; page <= maxPage; page++) {
+                urlsOfTocPages.push(`${baseAjaxUrl}?t=${page}`);
+            }
+            chapters = await this.getChaptersFromAllTocPages(
+                chapters,
+                d => this.extractPartialChapterList(d),
+                urlsOfTocPages,
+                chapterUrlsUI,
+                { fetchOptions: { method: "POST" } }
+            );
+        }
+        return chapters;
+    }
+
+    extractPartialChapterList(dom) {
+        let links = [...dom.querySelectorAll("li.wp-manga-chapter a:not([title])")];
+        return links.map(a => {
+            let hrefAttr = (a.getAttribute("href") || "").trim();
+            let isLocked = hrefAttr === "" || hrefAttr === "#" || Boolean(a.querySelector(".fa-lock"));
+            let chapter = util.hyperLinkToChapter(a);
+            if (isLocked) {
+                chapter.isIncludeable = false;
+            }
+            return chapter;
+        });
+    }
+
+    getMaxTocPage(dom) {
+        let pageLinks = [...dom.querySelectorAll(".pagination a[data-page]")];
+        let maxPage = 1;
+        for (let a of pageLinks) {
+            let p = parseInt(a.getAttribute("data-page"), 10);
+            if (Number.isFinite(p) && p > maxPage) {
+                maxPage = p;
+            }
+        }
+        return maxPage;
     }
 }
