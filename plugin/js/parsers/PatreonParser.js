@@ -3,18 +3,133 @@
 parserFactory.register("patreon.com", () => new PatreonParser());
 
 class PatreonParser extends Parser {
-    constructor() {
-        super();
-    }
-
-    async getChapterUrls(dom) {
+    // Load More uses Patreon's next-page URL from the original tab.
+    async getChapterUrls(dom, chapterUrlsUI) {
         if (this.isCollectionList(dom)) {
             return this.getCollectionLinks(dom);
         }
-        let cards = [...dom.querySelectorAll("div[data-tag='post-card']")];
-        return cards
+        const cards = dom.querySelectorAll("div[data-tag='post-card']");
+        const feed = cards.length && await this.getFeed().catch(() => null);
+        if (feed?.next && main.getCurrentParser() === this) {
+            this.addLoadMoreButton(chapterUrlsUI, feed.next);
+        }
+        return feed?.chapters ?? [...cards]
             .filter(c => this.hasAccessableContent(c))
             .map(s => this.cardToChapter(s)).reverse();
+    }
+
+    async getFeed(next = null) {
+        const tabId = Number(new URLSearchParams(location.search).get("id"));
+        if (!tabId) return null;
+        const func = PatreonParser.readFeed;
+        const args = [this.state.chapterListUrl, next];
+        if (chrome.runtime.getManifest().manifest_version === 2) {
+            return new FirefoxTabLoaderAdapter().runScript(tabId, func, args);
+        }
+        const [frame] = await chrome.scripting.executeScript({target: {tabId}, world: "MAIN", func, args});
+        return frame.result;
+    }
+
+    // Runs in the source tab. React uses camelCase and the API uses snake_case.
+    static readFeed = async (source, next) => {
+        if (location.href !== source || location.origin !== "https://www.patreon.com") return null;
+
+        const toPage = (posts, more) => ({
+            chapters: posts
+                .filter(p => (p.currentUserCanView ?? p.current_user_can_view) === true
+                    && p.url?.startsWith(location.origin + "/"))
+                .map(p => ({
+                    sourceUrl: p.url, title: p.title?.trim() || p.url,
+                    content_json_string: p.contentJsonString ?? p.content_json_string,
+                    image: p.image?.url && {url: p.image.url}
+                })).reverse(),
+            next: more?.startsWith(location.origin + "/api/posts?") && more !== next ? more : null
+        });
+
+        if (next) {
+            // Use the page's request context in Firefox MV2 as well.
+            const request = globalThis.content?.fetch ?? fetch; // eslint-disable-line no-undef
+            const response = await request(next, {mode: "same-origin", redirect: "error"});
+            if (!response.ok) return {error: response.status};
+            const page = await response.json();
+            return toPage(page.data.map(p => p.attributes), page.links?.next);
+        }
+
+        // Walk up from a post card to the React component holding the full feed.
+        const card = document.querySelector("div[data-tag='post-card']");
+        const node = card.wrappedJSObject ?? card;
+        const key = Object.keys(node).find(k => k.startsWith("__reactFiber$"));
+        for (let fiber = node[key]; fiber; fiber = fiber.return) {
+            for (let hook = fiber.memoizedState; hook; hook = hook.next) {
+                const feed = hook.memoizedState?.current?.value?.nion;
+                if (feed?.obj?.[0]?.postType) {
+                    return toPage(Array.from(feed.obj), feed.extra?.links?.next);
+                }
+            }
+        }
+        return null;
+    };
+
+    addLoadMoreButton(chapterUrlsUI, next) {
+        const button = document.createElement("button");
+        button.id = "patreonLoadMore";
+        button.textContent = "Load More";
+        document.getElementById("selectAllUrlsButton").before(button);
+        let reversed = false;
+        const reverse = document.getElementById("reverseChapterUrlsOrderButton");
+        const toggleOrder = () => reversed = !reversed;
+        reverse.addEventListener("click", toggleOrder);
+        // Both Reset and the Library restore the Load and Analyse button.
+        const reset = new MutationObserver(removeButton);
+        reset.observe(document.getElementById("loadAndAnalyseButton"), {attributeFilter: ["hidden"]});
+        function removeButton() {
+            reset.disconnect();
+            reverse.removeEventListener("click", toggleOrder);
+            button.remove();
+        }
+
+        const canLoad = () => button.isConnected && main.getCurrentParser() === this
+            && !window.workInProgress && chapterUrlsUI.usingTable !== false;
+        button.onclick = async () => {
+            if (!canLoad()) return;
+            button.disabled = true;
+            const cooldown = util.sleep(2000);
+            try {
+                const page = await this.getFeed(next);
+                if (!page?.chapters) {
+                    throw new Error("Could not load Patreon posts. " + (page?.error ?? "Check the original tab."));
+                }
+                const current = this.getPagesToFetch();
+                const older = this.cleanWebPageUrls(page.chapters).filter(c => !current.has(c.sourceUrl));
+                const existing = [...current.values()];
+                // Apply reading history to the new rows without resetting the user's selections.
+                await this.userPreferences.readingList.deselectOldChapters(this.state.chapterListUrl,
+                    older.concat(existing.map(c => ({sourceUrl: c.sourceUrl}))));
+                if (!canLoad() || current !== this.getPagesToFetch()) return;
+
+                const chapters = reversed ? existing.concat(older.reverse()) : older.concat(existing);
+                chapterUrlsUI.populateChapterUrlsTable(chapters);
+                // Shift-click uses a row index, which moves when older posts are prepended.
+                if (!reversed && ChapterUrlsUI.lastSelectedRow !== null) {
+                    ChapterUrlsUI.lastSelectedRow += older.length;
+                }
+                this.setPagesToFetch(chapters);
+                next = page.next;
+                if (!next) removeButton();
+            } catch (error) {
+                if (canLoad()) ErrorLog.showErrorMessage(error);
+            } finally {
+                await cooldown;
+                button.disabled = false;
+            }
+        };
+    }
+
+    // Skip creator feeds and collections when adding the first page as a chapter
+    addFirstPageUrlToWebPages(url, firstPageDom, webPages) {
+        return /\/posts\/[^/]+\/?$/.test(new URL(url).pathname)
+            ? super.addFirstPageUrlToWebPages(url, firstPageDom, webPages)
+            : webPages;
     }
 
     getCollectionLinks(dom) {
@@ -66,7 +181,7 @@ class PatreonParser extends Parser {
 
     hasAccessableContent(card) {
         let link = this.getUrlOfContent(card);
-        return !util.isNullOrEmpty(link?.getAttribute("href"));
+        return !util.isNullOrEmpty(link?.getAttribute("href")) && !card.querySelector("svg[data-tag='IconLock']");
     }
  
     getUrlOfContent(card) {
@@ -75,6 +190,22 @@ class PatreonParser extends Parser {
 
     findContent(dom) {
         return Parser.findConstructedContent(dom);
+    }
+
+    // Reuse chapter text from the feed. Only fallback requests need the delay.
+    async fetchWebPageContent(page) {
+        let dom;
+        try {
+            if (page.content_json_string) dom = this.jsonToHtml(page, page.sourceUrl);
+        } catch {
+            // Malformed feed data falls back to the individual post.
+        }
+        if (!dom?.querySelector(".content-body")?.textContent.trim()) {
+            return super.fetchWebPageContent(page);
+        }
+        page.rawDom = dom;
+        delete page.error;
+        return this.fetchImagesUsedInDocument(this.findContent(dom), page);
     }
 
     async fetchChapter(url) {
@@ -201,6 +332,10 @@ class PatreonParser extends Parser {
                                 case "underline":
                                     wrapper = document.createElement("u");
                                     break;
+                                // WebToEpub converts <s> to strikethrough styling in the EPUB.
+                                case "strike":
+                                    wrapper = document.createElement("s");
+                                    break;
                                 case "link":
                                     wrapper = document.createElement("a");
                                     wrapper.href = mark.attrs.href;
@@ -306,16 +441,18 @@ class PatreonParser extends Parser {
         return newDoc.dom;
     }
 
+    // Use the creator's name for title and author, skipping the "Recent posts" heading.
     extractTitleImpl(dom) {
-        return dom.querySelector("h1").textContent + " Patreon"  ;
+        const heading = dom.querySelector(this.isCollectionList(dom) ? "h1" : "h1[data-tag='post-title']");
+        return (heading?.textContent.trim() || this.extractAuthor(dom)) + " Patreon";
     }
 
     extractAuthor(dom) {
-        if (this.isCollectionList(dom)) {
-            return this.extractCollectionAuthor(dom);
-        }
-        let authorLabel = dom.querySelector("h1");
-        return (authorLabel === null) ? super.extractAuthor(dom) : authorLabel.textContent;
+        const creator = dom.querySelector("[data-tag^='creator-info-'] a")?.textContent.trim();
+        if (creator) return creator;
+        if (this.isCollectionList(dom)) return this.extractCollectionAuthor(dom);
+        return Parser.extractTitleDefault(dom)?.match(/^(.+) \| Posts \| Patreon$/)?.[1]
+            || dom.querySelector("h1")?.textContent.trim() || super.extractAuthor(dom);
     }
 
     extractCollectionAuthor(dom) {
@@ -327,20 +464,22 @@ class PatreonParser extends Parser {
         return parent.querySelector("a")?.textContent ?? "Not Found";
     }
 
+    // Use creator or collection artwork for the cover, avoiding commenter avatars.
     findCoverImageUrl(dom) {
         if (this.isCollectionList(dom)) {
             return this.extractCollectionCover(dom);
         }
-        return util.getFirstImgSrc(dom, "picture");
+        return util.getFirstImgSrc(dom, "[data-tag='creator-header'] picture")
+            || util.getFirstImgSrc(dom, "[data-tag^='creator-info-'] a img")
+            || dom.querySelector("meta[property='og:image']")?.content
+            || util.getFirstImgSrc(dom, "picture:not([data-tag='post-card'] picture)");
     }
 
-
     extractCollectionCover(dom) {
-        let divsWithPicutres = dom.querySelectorAll("div[src]");
-        if (divsWithPicutres.length == 0) {
-            return null;
-        }
-        return divsWithPicutres[divsWithPicutres.length - 1].getAttribute("src");
+        const property = "--CollectionCoverPhoto-foregroundPhotoBackgroundImage";
+        const cover = dom.querySelector(`[style*='${property}']`)?.style.getPropertyValue(property);
+        return cover?.match(/^url\(["']?(https?:\/\/.+?)["']?\)$/)?.[1]
+            ?? [...dom.querySelectorAll("div[src]")].at(-1)?.getAttribute("src") ?? null;
     }
 
     isCollectionList(dom) {
