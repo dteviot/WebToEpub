@@ -90,7 +90,8 @@ class ZenithtlsParser extends Parser {
     async fetchChapter(url) {
         let dom = (await HttpClient.wrapFetch(url)).responseXML;
         let scripts = [...dom.querySelectorAll("script")].map(s => s.textContent || "");
-        let combined = this.extractNextFlightStream(scripts);
+        let pushes = this.extractNextFlightPushes(scripts);
+        let combined = pushes.join("");
 
         let sealedMatch = combined.match(/"title":"((?:\\.|[^"\\])*)","chapterNumber":(\d+),"sealedContent":(\{[^}]+\})/);
         if (!sealedMatch) {
@@ -101,7 +102,7 @@ class ZenithtlsParser extends Parser {
         let sealed = JSON.parse(sealedMatch[3]);
         let payload = sealed.d;
         if (typeof payload === "string" && payload.startsWith("$")) {
-            payload = this.resolveFlightRef(combined, payload.slice(1));
+            payload = this.resolveFlightRef(pushes, combined, payload.slice(1));
         }
 
         if (!this.hkdfParams) {
@@ -112,7 +113,7 @@ class ZenithtlsParser extends Parser {
         return this.buildChapterFromLexical(lexicalJson, chapterTitle, url);
     }
 
-    extractNextFlightStream(scripts) {
+    extractNextFlightPushes(scripts) {
         let pushes = [];
         let re = /self\.__next_f\.push\(\[1,"((?:\\.|[^"\\])*)"\]\)/g;
         for (let text of scripts) {
@@ -129,19 +130,40 @@ class ZenithtlsParser extends Parser {
                 }
             }
         }
-        return pushes.join("");
+        return pushes;
     }
 
-    resolveFlightRef(combined, refId) {
+    resolveFlightRef(pushes, combined, refId) {
         let escapedId = refId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        let re = new RegExp(`(?:^|\\n)${escapedId}:T([0-9a-f]+),`, "m");
-        let match = re.exec(combined);
-        if (!match) {
-            throw new Error(`Could not resolve Next.js flight reference $${refId}`);
+        let chunkRe = new RegExp(`(?:^|\\n)${escapedId}:T([0-9a-f]+),`, "m");
+
+        // Search per-push first so chunks not preceded by '\n' still match at start of push
+        for (let i = 0; i < pushes.length; i++) {
+            let match = chunkRe.exec(pushes[i]);
+            if (match) {
+                let byteLen = parseInt(match[1], 16);
+                let tail = pushes[i].slice(match.index + match[0].length) + pushes.slice(i + 1).join("");
+                return tail.slice(0, byteLen);
+            }
         }
-        let byteLen = parseInt(match[1], 16);
-        let start = match.index + match[0].length;
-        return combined.slice(start, start + byteLen);
+
+        // Fallback: inline JSON string reference (e.g. 1e:"<payload>")
+        let strRe = new RegExp(`(?:^|\\n)${escapedId}:"((?:\\\\.|[^"\\\\])*)"`, "m");
+        for (let push of pushes) {
+            let strMatch = strRe.exec(push);
+            if (strMatch) {
+                return JSON.parse("\"" + strMatch[1] + "\"");
+            }
+        }
+
+        let combinedMatch = chunkRe.exec(combined);
+        if (combinedMatch) {
+            let byteLen = parseInt(combinedMatch[1], 16);
+            let start = combinedMatch.index + combinedMatch[0].length;
+            return combined.slice(start, start + byteLen);
+        }
+
+        throw new Error(`Could not resolve Next.js flight reference $${refId}`);
     }
 
     async loadHkdfParams(dom, chapterUrl) {
