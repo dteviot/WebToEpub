@@ -16,10 +16,26 @@ class SpacebattlesParser extends Parser {
         this.expectedChapterUrl = null;
     }
 
-    async getChapterUrls(dom) {
-        let chapters = [...dom.querySelectorAll("div.structItem--threadmark a")]
-            .filter(this.isLinkToChapter);
-        return chapters.map(a => util.hyperLinkToChapter(a));
+    async getChapterUrls(dom, chapterUrlsUI) {
+        let seen = new Set();
+        let chaptersFromDom = (pageDom) => {
+            let list = [...pageDom.querySelectorAll("div.structItem--threadmark a")]
+                .filter(this.isLinkToChapter)
+                .map(a => util.hyperLinkToChapter(a))
+                .filter(ch => {
+                    if (seen.has(ch.sourceUrl)) {
+                        return false;
+                    }
+                    seen.add(ch.sourceUrl);
+                    return true;
+                });
+            return list;
+        };
+        let nextTocPageUrl = (pageDom) => {
+            let nextLink = pageDom.querySelector("a.pageNav-jump--next[href]");
+            return nextLink ? nextLink.href : null;
+        };
+        return this.walkTocPages(dom, chaptersFromDom, nextTocPageUrl, chapterUrlsUI);
     }
 
     isLinkToChapter(link) {

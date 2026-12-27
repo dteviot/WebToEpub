@@ -16,8 +16,18 @@ class NameVtParser extends Parser {
         let authorRow = Array.from(dom.querySelectorAll("div.serl")).find(
             (row) => row.querySelector(".sername")?.textContent.trim() === "Yazar"
         );
-        let authorLink = authorRow?.querySelector(".serval a");
+        let authorLink = authorRow?.querySelector(".serval a")
+            ?? authorRow?.querySelector(".serval");
         return authorLink ? authorLink.textContent.trim() : super.extractAuthor(dom);
+    }
+
+    extractSubject(dom) {
+        let tags = [...dom.querySelectorAll(".sertogenre a")];
+        return tags.map(e => e.textContent.trim()).join(", ");
+    }
+
+    getInformationEpubItemChildNodes(dom) {
+        return [...dom.querySelectorAll("div.sersys.entry-content")];
     }
 
     findCoverImageUrl(dom) {
@@ -28,8 +38,12 @@ class NameVtParser extends Parser {
         return "tr";
     }
 
+    findChapterTitle(dom) {
+        return dom.querySelector("h1.entry-title");
+    }
+
     findContent(dom) {
-        return dom.querySelector("div.nvtread.epcontent.entry-content");
+        return dom.querySelector("div.nvtread.entry-content, div.epcontent.entry-content");
     }
 
     removeUnwantedElementsFromContentElement(element) {
@@ -40,20 +54,22 @@ class NameVtParser extends Parser {
         }
     }
 
-    getChapterUrls(dom) {
+    async getChapterUrls(dom) {
         let chapterLinks = dom.querySelectorAll(
             "div.ts-chl-collapsible-content ul li a"
         );
         let chapters = Array.from(chapterLinks).map((link) => {
             let number = link.querySelector(".epl-num")?.textContent.trim() ?? "";
             let title = link.querySelector(".epl-title")?.textContent.trim() ?? "";
+            let fullTitle = (title && title !== number)
+                ? (number ? `${number} - ${title}` : title)
+                : (number || title);
             return {
                 sourceUrl: link.href,
-                title: title ? `${number} - ${title}` : number
+                title: fullTitle
             };
         });
 
-        
         return chapters.reverse();
     }
 }

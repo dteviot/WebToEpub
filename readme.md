@@ -848,6 +848,7 @@ Don't forget to give the project a star! Thanks again!
     <li>Sickan90</li>
     <li>snnsnn</li>
     <li>sonicglide</li>
+    <li>swifty5678</li>
     <li>Synteresis</li>
     <li>thanhlouis</li>
     <li>Tom Goetz</li>

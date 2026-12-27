@@ -1,3 +1,5 @@
+"use strict";
+
 parserFactory.register("penguin-squad.com", () => new PenguinSquadParser());
 
 class PenguinSquadParser extends Parser {
@@ -8,8 +10,15 @@ class PenguinSquadParser extends Parser {
     }
 
     async getChapterUrls(dom) {
-        const chapters = findEmbeddedChapters(dom);
-        return createChapterUrls(chapters, dom.baseURI);
+        let chapters = findEmbeddedChapters(dom);
+        if (!chapters || chapters.length === 0) {
+            let freshDom = (await HttpClient.wrapFetch(dom.baseURI)).responseXML;
+            chapters = findEmbeddedChapters(freshDom);
+        }
+        if (chapters && chapters.length > 0) {
+            return createChapterUrls(chapters, dom.baseURI);
+        }
+        return extractChaptersFromDom(dom);
     }
 
     findContent(dom) {
@@ -17,38 +26,89 @@ class PenguinSquadParser extends Parser {
     }
 
     extractTitleImpl(dom) {
-        return dom.querySelector(".text-xl");
+        return dom.querySelector("h1.text-xl, h1")
+            || dom.querySelector("meta[property='og:title']")?.getAttribute("content");
+    }
+
+    extractAuthor(dom) {
+        for (const script of dom.scripts) {
+            const text = script.textContent || "";
+            const match = text.match(/\\?"author\\?"\s*:\s*\\?"([^"\\]+)\\?"/);
+            if (match) {
+                return match[1].trim();
+            }
+        }
+        return super.extractAuthor(dom);
     }
 
     extractDescription(dom) {
-        return dom.querySelector("p.text-muted-foreground:nth-child(4)");
+        return dom.querySelector("meta[property='og:description']")?.getAttribute("content")?.trim()
+            || dom.querySelector("p.text-muted-foreground:nth-child(4)")?.textContent?.trim()
+            || "";
     }
 
     findChapterTitle(dom) {
-        return dom.querySelector(".font-bold");
+        return dom.querySelector("h1.font-bold, h1");
     }
 
     findCoverImageUrl(dom) {
-        return util.getFirstImgSrc(dom, ".space-y-5");
+        return dom.querySelector("meta[property='og:image']")?.getAttribute("content")
+            || util.getFirstImgSrc(dom, ".space-y-5");
+    }
+
+    removeUnwantedElementsFromContentElement(element) {
+        util.removeChildElementsMatchingSelector(element, ".sr-only, script, style");
+        for (const p of [...element.querySelectorAll("p")]) {
+            if (!p.textContent.trim() && !p.querySelector("img")) {
+                p.remove();
+            }
+        }
+        super.removeUnwantedElementsFromContentElement(element);
     }
 }
 
 function findEmbeddedChapters(dom) {
-    const candidateScriptTexts = [...dom.scripts]
-        .map((script) => script.textContent)
+    const scripts = dom.scripts ? [...dom.scripts] : [...dom.querySelectorAll("script")];
+    const candidateScriptTexts = scripts
+        .map((script) => script.textContent || "")
         .filter((scriptText) => scriptText.includes("chapters"))
         .filter((scriptText) => scriptText.includes("slug"));
 
     for (const scriptText of candidateScriptTexts) {
         const candidateDataTexts = [scriptText, ...decodeQuotedStrings(scriptText)];
         for (const dataText of candidateDataTexts) {
-            const chapters = extractChapterList(dataText);
-            if (chapters) {
-                return chapters;
+            try {
+                const chapters = extractChapterList(dataText);
+                if (Array.isArray(chapters) && chapters.length > 0 && chapters[0]?.slug) {
+                    return chapters;
+                }
+            } catch {
+                // continue searching other script chunks
             }
         }
     }
-    throw new Error("Could not find Penguin Squad's chapter list.");
+    return [];
+}
+
+function extractChaptersFromDom(dom) {
+    const novelUrl = new URL(dom.baseURI);
+    const basePath = novelUrl.pathname.replace(/\/$/, "");
+    const links = [...dom.querySelectorAll(`a[href^="${basePath}/"]`)];
+    const seen = new Set();
+    const chapters = [];
+    for (const a of links) {
+        if (!a.href || seen.has(a.href)) {
+            continue;
+        }
+        seen.add(a.href);
+        const isLocked = Boolean(a.querySelector("svg.lucide-lock, [class*='lock']"));
+        chapters.push({
+            sourceUrl: a.href,
+            title: a.textContent.trim(),
+            isIncludeable: !isLocked,
+        });
+    }
+    return chapters;
 }
 
 function decodeQuotedStrings(sourceText) {
@@ -165,9 +225,12 @@ function createChapterUrls(chapters, pageUrl) {
     novelUrl.search = "";
     novelUrl.hash = "";
 
-    return chapters.map((chapter) => ({
-        sourceUrl: new URL(chapter.slug, novelUrl).href,
-        title: chapter.title,
-        isIncludeable: !chapter.premium,
-    }));
+    return chapters
+        .slice()
+        .sort((a, b) => (a.chapter_number ?? 0) - (b.chapter_number ?? 0))
+        .map((chapter) => ({
+            sourceUrl: new URL(chapter.slug, novelUrl).href,
+            title: chapter.title,
+            isIncludeable: !chapter.premium,
+        }));
 }

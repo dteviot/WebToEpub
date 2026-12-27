@@ -5,9 +5,36 @@ parserFactory.register("empirenovel.com", () => new EmpirenovelParser());
 class EmpirenovelParser extends Parser { // eslint-disable-line no-unused-vars
     constructor() {
         super();
+        this.minimumThrottle = 5000;
+        this.tocUrl = null;
+    }
+
+    async setupHeaders(referer) {
+        await HttpClient.setDeclarativeNetRequestRules([
+            {
+                id: 1,
+                priority: 1,
+                action: {
+                    type: "modifyHeaders",
+                    requestHeaders: [
+                        { header: "origin", operation: "remove" },
+                        { header: "referer", operation: "set", value: referer || "https://www.empirenovel.com/" },
+                        { header: "sec-fetch-site", operation: "set", value: "same-origin" },
+                        { header: "sec-fetch-mode", operation: "set", value: "navigate" },
+                        { header: "sec-fetch-dest", operation: "set", value: "document" }
+                    ]
+                },
+                condition: {
+                    urlFilter: "*://*.empirenovel.com/*",
+                    resourceTypes: ["xmlhttprequest"]
+                }
+            }
+        ]);
     }
 
     async getChapterUrls(dom, chapterUrlsUI) {
+        this.tocUrl = dom.baseURI;
+        await this.setupHeaders(this.tocUrl);
         let tocPage1chapters = this.extractPartialChapterList(dom);
         let urlsOfTocPages  = this.getUrlsOfTocPages(dom);
         return (await this.getChaptersFromAllTocPages(tocPage1chapters,
@@ -15,6 +42,11 @@ class EmpirenovelParser extends Parser { // eslint-disable-line no-unused-vars
             urlsOfTocPages,
             chapterUrlsUI
         )).reverse();
+    }
+
+    async fetchChapter(url) {
+        await this.setupHeaders(this.tocUrl || url);
+        return super.fetchChapter(url);
     }
 
     getUrlsOfTocPages(dom) {
