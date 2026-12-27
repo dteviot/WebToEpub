@@ -111,6 +111,26 @@ class FictionliveParser extends Parser {
         );
     }
 
+    normalizeImageUrl(url) {
+        if (!url || typeof url !== "string") {
+            return url;
+        }
+        return url.replace(
+            /^https?:\/\/cdn[0-5]\.fiction\.live\/(?:file\/fictionlive\/)?/i,
+            "https://cdn6.fiction.live/file/fictionlive/"
+        );
+    }
+
+    fixImageUrlsInElement(root) {
+        for (let img of root.querySelectorAll("img[src]")) {
+            let src = img.getAttribute("src");
+            let fixed = this.normalizeImageUrl(src);
+            if (fixed !== src) {
+                img.setAttribute("src", fixed);
+            }
+        }
+    }
+
     buildChapter(chunks, url) {
         let newDoc = Parser.makeEmptyDocForContent(url);
         let chapterTitle = this.chapterTitles.get(url);
@@ -127,9 +147,12 @@ class FictionliveParser extends Parser {
             }
             if (chunk.nt === "chapter" && chunk.b) {
                 let sanitized = util.sanitize(chunk.b);
+                this.fixImageUrlsInElement(sanitized.body);
                 util.moveChildElements(sanitized.body, newDoc.content);
             } else if (chunk.nt === "choice") {
                 this.appendChoiceBlock(newDoc, chunk);
+            } else if (chunk.nt === "readerPost") {
+                this.appendReaderPostsBlock(newDoc, chunk);
             }
         }
         return newDoc.dom;
@@ -140,14 +163,13 @@ class FictionliveParser extends Parser {
         if (!chunk.b && choices.length === 0) {
             return;
         }
-        let blockquote = newDoc.dom.createElement("blockquote");
-        if (chunk.b) {
-            let promptP = newDoc.dom.createElement("p");
-            let strong = newDoc.dom.createElement("strong");
-            strong.textContent = chunk.b;
-            promptP.appendChild(strong);
-            blockquote.appendChild(promptP);
-        }
+        let box = newDoc.dom.createElement("div");
+        box.className = "fl-choice-box";
+
+        let header = newDoc.dom.createElement("div");
+        header.className = "fl-choice-header";
+        header.textContent = chunk.b ? chunk.b : "Vote";
+        box.appendChild(header);
 
         if (choices.length > 0) {
             let voteCounts = new Array(choices.length).fill(0);
@@ -160,23 +182,156 @@ class FictionliveParser extends Parser {
                 }
             }
             let xOutSet = new Set((chunk.xOut ?? []).map(String));
-            let ul = newDoc.dom.createElement("ul");
-            choices.forEach((choiceText, idx) => {
-                let li = newDoc.dom.createElement("li");
-                let label = `${choiceText} (${voteCounts[idx]} votes)`;
-                if (xOutSet.has(String(idx))) {
-                    let del = newDoc.dom.createElement("del");
-                    del.textContent = label;
-                    li.appendChild(del);
-                } else {
-                    li.textContent = label;
+            let maxVotes = 0;
+            for (let i = 0; i < voteCounts.length; i++) {
+                if (!xOutSet.has(String(i)) && voteCounts[i] > maxVotes) {
+                    maxVotes = voteCounts[i];
                 }
+            }
+
+            let entries = choices.map((choiceText, idx) => ({
+                choiceText,
+                idx,
+                count: voteCounts[idx],
+                isXOut: xOutSet.has(String(idx))
+            }));
+            entries.sort((a, b) => {
+                if (a.isXOut !== b.isXOut) {
+                    return a.isXOut ? 1 : -1;
+                }
+                if (b.count !== a.count) {
+                    return b.count - a.count;
+                }
+                return a.idx - b.idx;
+            });
+
+            let ul = newDoc.dom.createElement("ul");
+            ul.className = "fl-choice-list";
+            entries.forEach(({ choiceText, count, isXOut }) => {
+                let li = newDoc.dom.createElement("li");
+                let isWinner = !isXOut && maxVotes > 0 && count === maxVotes;
+                li.className = "fl-choice-item"
+                    + (isWinner ? " fl-choice-winner" : "")
+                    + (isXOut ? " fl-choice-xout" : "");
+
+                let textSpan = newDoc.dom.createElement("span");
+                textSpan.className = "fl-choice-text";
+                if (isXOut) {
+                    let del = newDoc.dom.createElement("del");
+                    del.textContent = choiceText;
+                    textSpan.appendChild(del);
+                } else {
+                    textSpan.textContent = choiceText;
+                }
+                li.appendChild(textSpan);
+
+                let voteSpan = newDoc.dom.createElement("span");
+                voteSpan.className = "fl-choice-votes";
+                voteSpan.textContent = count === 1 ? " (1 vote)" : ` (${count} votes)`;
+                li.appendChild(voteSpan);
+
                 ul.appendChild(li);
             });
-            blockquote.appendChild(ul);
+            box.appendChild(ul);
         }
 
-        newDoc.content.appendChild(blockquote);
+        newDoc.content.appendChild(box);
+    }
+
+    appendReaderPostsBlock(newDoc, chunk) {
+        let diceMap = (chunk.dice && typeof chunk.dice === "object") ? chunk.dice : {};
+        let votesMap = (chunk.votes && typeof chunk.votes === "object") ? chunk.votes : {};
+        let userIds = [...new Set([...Object.keys(diceMap), ...Object.keys(votesMap)])];
+
+        if (!chunk.b && userIds.length === 0) {
+            return;
+        }
+
+        let box = newDoc.dom.createElement("div");
+        box.className = "fl-reader-posts";
+
+        let header = newDoc.dom.createElement("div");
+        header.className = "fl-reader-posts-header";
+        header.textContent = "Reader Posts";
+        box.appendChild(header);
+
+        if (chunk.b) {
+            let promptDiv = newDoc.dom.createElement("div");
+            promptDiv.className = "fl-reader-posts-prompt";
+            let sanitizedPrompt = util.sanitize(chunk.b);
+            this.fixImageUrlsInElement(sanitizedPrompt.body);
+            util.moveChildElements(sanitizedPrompt.body, promptDiv);
+            box.appendChild(promptDiv);
+        }
+
+        for (let uid of userIds) {
+            let diceHtml = diceMap[uid];
+            let postVal = votesMap[uid];
+            let postText = (typeof postVal === "string") ? postVal.trim() : "";
+            if (!diceHtml && !postText) {
+                continue;
+            }
+
+            let postCard = newDoc.dom.createElement("div");
+            postCard.className = "fl-reader-post";
+
+            if (diceHtml) {
+                let diceDiv = newDoc.dom.createElement("div");
+                diceDiv.className = "fl-dice-roll";
+                let sanitizedDice = util.sanitize(String(diceHtml));
+                util.moveChildElements(sanitizedDice.body, diceDiv);
+                postCard.appendChild(diceDiv);
+            }
+
+            if (postText) {
+                let bodyDiv = newDoc.dom.createElement("div");
+                bodyDiv.className = "fl-post-body";
+                let sanitizedPost = util.sanitize(postText);
+                this.fixImageUrlsInElement(sanitizedPost.body);
+                util.moveChildElements(sanitizedPost.body, bodyDiv);
+                postCard.appendChild(bodyDiv);
+            }
+
+            box.appendChild(postCard);
+        }
+
+        newDoc.content.appendChild(box);
+    }
+
+    customRawDomToContentStep(chapter, content) {
+        const styleMap = [
+            [".fl-choice-box", "margin: 1.2em 0; padding: 0.75em 1em; border: 1px solid #888; border-left: 4px solid #3b82f6; border-radius: 4px;"],
+            [".fl-reader-posts", "margin: 1.2em 0; padding: 0.75em 1em; border: 1px solid #888; border-left: 4px solid #10b981; border-radius: 4px;"],
+            [".fl-choice-header, .fl-reader-posts-header", "font-weight: bold; font-size: 0.95em; text-transform: uppercase; letter-spacing: 0.04em; padding-bottom: 0.4em; margin-bottom: 0.6em; border-bottom: 1px solid #888;"],
+            [".fl-choice-list", "list-style: none; margin: 0; padding: 0;"],
+            [".fl-choice-item", "padding: 0.35em 0.5em; margin: 0.25em 0; border-bottom: 1px dotted #aaa;"],
+            [".fl-choice-winner", "padding: 0.35em 0.5em 0.35em 0.6em; margin: 0.25em 0; border-bottom: 1px dotted #aaa; border-left: 3px solid #3b82f6; font-weight: bold;"],
+            [".fl-choice-xout", "padding: 0.35em 0.5em; margin: 0.25em 0; border-bottom: 1px dotted #aaa; opacity: 0.65;"],
+            [".fl-choice-votes", "font-size: 0.85em; font-weight: normal; opacity: 0.8;"],
+            [".fl-reader-posts-prompt", "font-style: italic; margin-bottom: 0.6em;"],
+            [".fl-reader-post", "padding: 0.45em 0.6em; margin: 0.4em 0; border-top: 1px solid #aaa;"],
+            [".fl-dice-roll", "font-family: monospace; font-size: 0.9em; padding: 0.35em 0.5em; margin: 0.25em 0; border-left: 3px solid #f59e0b;"],
+            [".fl-post-body", "margin-top: 0.25em;"]
+        ];
+        for (let [selector, css] of styleMap) {
+            for (let el of content.querySelectorAll(selector)) {
+                el.setAttribute("style", css);
+            }
+        }
+        for (let list of content.querySelectorAll(".fl-choice-list")) {
+            let lastItem = list.lastElementChild;
+            if (lastItem) {
+                let s = lastItem.getAttribute("style") || "";
+                lastItem.setAttribute("style", s.replace(/border-bottom:[^;]+;?/g, ""));
+            }
+        }
+        for (let box of content.querySelectorAll(".fl-reader-posts")) {
+            let firstPost = box.querySelector(".fl-reader-post");
+            if (firstPost) {
+                let s = firstPost.getAttribute("style") || "";
+                firstPost.setAttribute("style", s.replace(/border-top:[^;]+;?/g, ""));
+            }
+        }
     }
 
     findContent(dom) {
@@ -211,6 +366,6 @@ class FictionliveParser extends Parser {
 
     findCoverImageUrl() {
         let images = this.storyData?.i;
-        return (Array.isArray(images) && images.length > 0) ? images[0] : null;
+        return (Array.isArray(images) && images.length > 0) ? this.normalizeImageUrl(images[0]) : null;
     }
 }
