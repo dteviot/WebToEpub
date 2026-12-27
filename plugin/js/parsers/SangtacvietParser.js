@@ -9,10 +9,6 @@ class SangtacvietParser extends Parser {
         this.minimumThrottle = 9000;
     }
 
-    populateUIImpl() {
-        document.getElementById("selectTranslationAiRow").hidden = false;
-    }
-
     async getChapterUrls(dom) {
         let hostname = new URL(dom.baseURI).hostname;
         let rule = 
@@ -129,13 +125,6 @@ class SangtacvietParser extends Parser {
         }
 
         let content = util.sanitize(rawData);
-        let downloadRaw = Boolean(document.getElementById("selectTranslationAiCheckbox")?.checked);
-        for (let iTag of [...content.body.querySelectorAll("i")]) {
-            let replacementText = downloadRaw
-                ? (iTag.getAttribute("t") || iTag.textContent || "")
-                : (iTag.textContent || iTag.getAttribute("v") || iTag.getAttribute("h") || "");
-            iTag.replaceWith(content.createTextNode(replacementText));
-        }
         util.moveChildElements(content.body, newDoc.content);
         return newDoc.dom;
     }
