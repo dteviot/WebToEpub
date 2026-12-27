@@ -123,6 +123,28 @@ class PatreonParser extends Parser {
         };
     }
 
+    setPagesToFetch(chapters) {
+        // Edit Chapter URLs rebuilds chapters from links, losing the cached text.
+        const current = this.getPagesToFetch();
+        for (const chapter of chapters) {
+            const cached = current.get(chapter.sourceUrl);
+            if (!cached?.content_json_string || cached === chapter) continue;
+            chapter.content_json_string = cached.content_json_string;
+            if (chapter.title === "[placeholder]") chapter.title = cached.title;
+        }
+        super.setPagesToFetch(chapters);
+
+        // Filters hold row references. Apply Changes rebuilds the table after this call.
+        if (document.querySelector("#sbFilters:not([hidden])")) {
+            queueMicrotask(() => {
+                const unchecked = chapters.filter(c => !c.isIncludeable);
+                ChapterUrlsUI.Filters.init();
+                ChapterUrlsUI.Filters.Filter();
+                for (const c of unchecked) ChapterUrlsUI.setRowCheckboxState(c.row, false);
+            });
+        }
+    }
+
     // Skip creator feeds and collections when adding the first page as a chapter.
     addFirstPageUrlToWebPages(url, firstPageDom, webPages) {
         return /\/posts\/[^/]+\/?$/.test(new URL(url).pathname)
@@ -293,14 +315,15 @@ class PatreonParser extends Parser {
     }
 
     jsonToHtml(json, url) {
-        let newDoc = Parser.makeEmptyDocForContent(url);
-        let header = newDoc.dom.createElement("h1");
+        // Build in a detached document so only the image collector downloads images.
+        const {dom: document, content: chapter} = Parser.makeEmptyDocForContent(url);
+        let header = document.createElement("h1");
         header.textContent = json.title;
-        newDoc.content.appendChild(header);
+        chapter.append(header);
         if (json.image) {
-            let img = new Image();
+            let img = document.createElement("img");
             img.src = json.image.url;
-            newDoc.content.append(img);
+            chapter.append(img);
         }
         let content;
         if (json.content)
@@ -469,8 +492,28 @@ class PatreonParser extends Parser {
         for (const div of content.querySelectorAll("div:has(hr)")) {
             if (util.isElementWhiteSpace(div)) util.flattenNode(div);
         }
-        newDoc.content.append(content);
-        return newDoc.dom;
+        chapter.append(content);
+        return document;
+    }
+
+    // EPUB 2 uses XHTML 1.1. Normalize both the HTML and JSON paths after image replacement.
+    convertRawDomToContent(page) {
+        const content = super.convertRawDomToContent(page);
+        if (this.userPreferences.createEpub3.value) return content;
+
+        util.removeChildElementsMatchingSelector(content, "style");
+        for (const node of content.querySelectorAll("figure, figcaption")) {
+            util.convertElement(node, content.ownerDocument.createElement("div"));
+        }
+        for (const list of content.querySelectorAll("ol[start]")) {
+            list.firstElementChild?.style.setProperty("counter-increment", "list-item " + list.start);
+            list.removeAttribute("start");
+        }
+        for (const node of content.querySelectorAll("*")) {
+            for (const key in node.dataset) delete node.dataset[key];
+        }
+        for (const img of content.querySelectorAll("img:not([alt])")) img.alt = "";
+        return content;
     }
 
     // Use the creator's name for title and author, skipping the "Recent posts" heading.
