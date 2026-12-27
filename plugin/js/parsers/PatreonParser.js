@@ -8,12 +8,10 @@ class PatreonParser extends Parser {
         if (this.isCollectionList(dom)) {
             return this.getCollectionLinks(dom);
         }
-        const cards = dom.querySelectorAll("div[data-tag='post-card']");
+        let cards = [...dom.querySelectorAll("div[data-tag='post-card']")];
         const feed = cards.length && await this.getFeed().catch(() => null);
-        if (feed?.next && main.getCurrentParser() === this) {
-            this.addLoadMoreButton(chapterUrlsUI, feed.next);
-        }
-        return feed?.chapters ?? [...cards]
+        if (feed?.next && main.getCurrentParser() === this) this.addLoadMoreButton(chapterUrlsUI, feed.next);
+        return feed?.chapters ?? cards
             .filter(c => this.hasAccessableContent(c))
             .map(s => this.cardToChapter(s)).reverse();
     }
@@ -40,8 +38,7 @@ class PatreonParser extends Parser {
                     && p.url?.startsWith(location.origin + "/"))
                 .map(p => ({
                     sourceUrl: p.url, title: p.title?.trim() || p.url,
-                    content_json_string: p.contentJsonString ?? p.content_json_string,
-                    image: p.image?.url && {url: p.image.url}
+                    content_json_string: p.contentJsonString ?? p.content_json_string
                 })).reverse(),
             next: more?.startsWith(location.origin + "/api/posts?") && more !== next ? more : null
         });
@@ -51,8 +48,8 @@ class PatreonParser extends Parser {
             const request = globalThis.content?.fetch ?? fetch; // eslint-disable-line no-undef
             const response = await request(next, {mode: "same-origin", redirect: "error"});
             if (!response.ok) return {error: response.status};
-            const page = await response.json();
-            return toPage(page.data.map(p => p.attributes), page.links?.next);
+            const {data, links} = await response.json();
+            return toPage(data.map(p => p.attributes), links?.next);
         }
 
         // Walk up from a post card to the React component holding the full feed.
@@ -62,19 +59,30 @@ class PatreonParser extends Parser {
         for (let fiber = node[key]; fiber; fiber = fiber.return) {
             for (let hook = fiber.memoizedState; hook; hook = hook.next) {
                 const feed = hook.memoizedState?.current?.value?.nion;
-                if (feed?.obj?.[0]?.postType) {
-                    return toPage(Array.from(feed.obj), feed.extra?.links?.next);
-                }
+                if (feed?.obj?.[0]?.postType) return toPage(Array.from(feed.obj), feed.extra?.links?.next);
             }
         }
         return null;
     };
 
-    addLoadMoreButton(chapterUrlsUI, next) {
+    async getOlderChapters(url) {
+        const {chapters, next, error} = await this.getFeed(url) ?? {};
+        if (!chapters) throw new Error("Could not load Patreon posts. " + (error ?? "Check the original tab."));
+
+        const current = this.getPagesToFetch();
+        const older = this.cleanWebPageUrls(chapters).filter(c => !current.has(c.sourceUrl));
+        // Pass only URLs for existing rows so the reading list can't change their selections.
+        const urls = Array.from(current.keys(), sourceUrl => ({sourceUrl}));
+        await this.userPreferences.readingList.deselectOldChapters(this.state.chapterListUrl, older.concat(urls));
+        return {current, older, next};
+    }
+
+    addLoadMoreButton(ui, url) {
         const button = document.createElement("button");
         button.id = "patreonLoadMore";
         button.textContent = "Load More";
         document.getElementById("selectAllUrlsButton").before(button);
+
         let reversed = false;
         const reverse = document.getElementById("reverseChapterUrlsOrderButton");
         const toggleOrder = () => reversed = !reversed;
@@ -89,33 +97,23 @@ class PatreonParser extends Parser {
         }
 
         const canLoad = () => button.isConnected && main.getCurrentParser() === this
-            && !window.workInProgress && chapterUrlsUI.usingTable !== false;
+            && !window.workInProgress && ui.usingTable !== false;
         button.onclick = async () => {
             if (!canLoad()) return;
             button.disabled = true;
             const cooldown = util.sleep(2000);
             try {
-                const page = await this.getFeed(next);
-                if (!page?.chapters) {
-                    throw new Error("Could not load Patreon posts. " + (page?.error ?? "Check the original tab."));
-                }
-                const current = this.getPagesToFetch();
-                const older = this.cleanWebPageUrls(page.chapters).filter(c => !current.has(c.sourceUrl));
-                const existing = [...current.values()];
-                // Apply reading history to the new rows without resetting the user's selections.
-                await this.userPreferences.readingList.deselectOldChapters(this.state.chapterListUrl,
-                    older.concat(existing.map(c => ({sourceUrl: c.sourceUrl}))));
+                const {current, older, next} = await this.getOlderChapters(url);
                 if (!canLoad() || current !== this.getPagesToFetch()) return;
 
+                const existing = [...current.values()];
                 const chapters = reversed ? existing.concat(older.reverse()) : older.concat(existing);
-                chapterUrlsUI.populateChapterUrlsTable(chapters);
-                // Shift-click uses a row index, which moves when older posts are prepended.
-                if (!reversed && ChapterUrlsUI.lastSelectedRow !== null) {
-                    ChapterUrlsUI.lastSelectedRow += older.length;
-                }
+                ui.populateChapterUrlsTable(chapters);
+                // Keep Shift-click anchored to the same chapter after prepending older rows.
+                if (!reversed && ChapterUrlsUI.lastSelectedRow !== null) ChapterUrlsUI.lastSelectedRow += older.length;
                 this.setPagesToFetch(chapters);
-                next = page.next;
-                if (!next) removeButton();
+                url = next;
+                if (!url) removeButton();
             } catch (error) {
                 if (canLoad()) ErrorLog.showErrorMessage(error);
             } finally {
@@ -125,7 +123,7 @@ class PatreonParser extends Parser {
         };
     }
 
-    // Skip creator feeds and collections when adding the first page as a chapter
+    // Skip creator feeds and collections when adding the first page as a chapter.
     addFirstPageUrlToWebPages(url, firstPageDom, webPages) {
         return /\/posts\/[^/]+\/?$/.test(new URL(url).pathname)
             ? super.addFirstPageUrlToWebPages(url, firstPageDom, webPages)
@@ -200,7 +198,8 @@ class PatreonParser extends Parser {
         } catch {
             // Malformed feed data falls back to the individual post.
         }
-        if (!dom?.querySelector(".content-body")?.textContent.trim()) {
+        const body = dom?.querySelector(".content-body");
+        if (!body || util.isElementWhiteSpace(body)) {
             return super.fetchWebPageContent(page);
         }
         page.rawDom = dom;
@@ -310,6 +309,13 @@ class PatreonParser extends Parser {
         }
         else if (json.content_json_string)
         {
+            const makeLink = (href, label) => {
+                const link = document.createElement("a");
+                if (href) link.href = href;
+                link.textContent = label || link.hostname;
+                return link;
+            };
+
             const tiptapToHtml = (node) => {
                 if (!node) return null;
 
@@ -364,15 +370,13 @@ class PatreonParser extends Parser {
                         element.className = "content-body";
                         break;
 
+                    case "caption":
                     case "paragraph":
-                        element = document.createElement("p");
+                    case "heading":
+                        element = document.createElement(node.type === "heading" ? `h${node.attrs?.level || 3}` : "p");
                         if (node.attrs?.nodeTextAlignment) {
                             element.style.textAlign = node.attrs.nodeTextAlignment;
                         }
-                        break;
-
-                    case "heading": 
-                        element = document.createElement(`h${node.attrs.level || 3}`);
                         break;
 
                     case "bulletList":
@@ -381,17 +385,39 @@ class PatreonParser extends Parser {
                     
                     case "orderedList":
                         element = document.createElement("ol");
+                        if (node.attrs?.order != null) element.start = node.attrs.order;
                         break;
 
                     case "listItem":
                         element = document.createElement("li");
                         break;
 
-                    case "image": 
-                        element = document.createElement("img");
-                        element.src = node.attrs.src;
-                        element.alt = node.attrs.alt || "";
-                        return element; // Images don't have children
+                    case "cta":
+                        element = document.createElement("div");
+                        if (node.attrs.caption) element.append(node.attrs.caption, document.createElement("br"));
+                        element.append(makeLink(node.attrs.button_link, node.attrs.button_text));
+                        return element;
+
+                    case "customImage":
+                    case "image": {
+                        const {src, alt, caption} = node.attrs;
+                        if (!src) return null;
+                        const block = node.type === "customImage" || node.attrs.node_type === "block";
+                        const image = document.createElement("img");
+                        image.src = src;
+                        image.alt = alt || caption || "";
+                        element = document.createElement(block ? "figure" : "span");
+                        element.append(image);
+                        // A wrapping link makes WebToEpub fetch the destination as an image.
+                        const link = node.attrs.link || node.attrs.customLink;
+                        if (link) element.append(makeLink(link));
+                        if (caption) {
+                            const label = document.createElement(block ? "figcaption" : "span");
+                            label.textContent = caption;
+                            element.append(label);
+                        }
+                        return element;
+                    }
 
                     case "blockquote":
                         element = document.createElement("blockquote");
@@ -412,6 +438,8 @@ class PatreonParser extends Parser {
                     }
                     case "hardBreak":
                         return document.createElement("br");
+                    case "horizontalRule":
+                        return document.createElement("hr");
 
                     default:
                         element = document.createElement("span");
@@ -426,8 +454,8 @@ class PatreonParser extends Parser {
                             element.appendChild(childElement);
                         }
                     });
-                } else if (node.type !== "image" && node.type !== "hardBreak") {
-                    // Handle empty blocks with a non-breaking space
+                } else if (node.type === "paragraph") {
+                    // Preserve empty paragraphs without adding blank lines for dividers.
                     element.textContent = "\u00A0";
                 }
 
@@ -437,6 +465,10 @@ class PatreonParser extends Parser {
         }
         content = util.sanitize(content)
             .querySelector("div");
+        // Preserve dividers when WebToEpub removes empty divs from Patreon's HTML.
+        for (const div of content.querySelectorAll("div:has(hr)")) {
+            if (util.isElementWhiteSpace(div)) util.flattenNode(div);
+        }
         newDoc.content.append(content);
         return newDoc.dom;
     }
