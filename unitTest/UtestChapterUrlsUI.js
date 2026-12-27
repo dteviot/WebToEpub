@@ -26,3 +26,23 @@ QUnit.test("chaptersToHTML", function (assert) {
     assert.equal(chapters[1].title, "3");
 });
 
+QUnit.test("Shift selection skips filtered chapters in both directions", function (assert) {
+    let table = document.createElement("table");
+    table.id = "chapterUrlsTable";
+    document.getElementById("qunit-fixture").appendChild(table);
+    let chapters = [{}, { isIncludeable: false }, {}, {}];
+    for (let chapter of chapters) {
+        ChapterUrlsUI.appendCheckBoxToRow(table.insertRow(), chapter);
+    }
+    table.rows[1].hidden = true;
+
+    // The clicked endpoint already has the requested state.
+    ChapterUrlsUI.setRowCheckboxState(table.rows[3], false);
+    ChapterUrlsUI.updateRange(0, 3, false);
+    assert.deepEqual(chapters.map(c => c.isIncludeable), [false, false, false, false]);
+
+    ChapterUrlsUI.setRowCheckboxState(table.rows[0], true);
+    ChapterUrlsUI.updateRange(3, 0, true);
+    assert.deepEqual(chapters.map(c => c.isIncludeable), [true, false, true, true]);
+    assert.notOk(table.rows[1].querySelector("input").checked);
+});

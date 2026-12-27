@@ -468,7 +468,9 @@ class ChapterUrlsUI {
         let linkTable = ChapterUrlsUI.getChapterUrlsTable();
         for (let rowIndex = startRowIndex; rowIndex != endRowIndex; rowIndex += direction) {
             let row = linkTable.rows[rowIndex];
-            ChapterUrlsUI.setRowCheckboxState(row, state);
+            if (!row.hidden) {
+                ChapterUrlsUI.setRowCheckboxState(row, state);
+            }
         }
     }
 

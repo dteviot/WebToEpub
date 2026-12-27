@@ -830,6 +830,7 @@ Don't forget to give the project a star! Thanks again!
     <li>nothing0074</li>
     <li>nozwock</li>
     <li>Oleksii Taranenko</li>
+    <li>OpenAI Codex (AI agent, filtered chapter selection fix)</li>
     <li>Ori Avtalion</li>
     <li>patiorjunrick</li>
     <li>pavan3999</li>
