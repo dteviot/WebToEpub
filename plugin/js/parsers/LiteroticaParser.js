@@ -6,54 +6,105 @@
 parserFactory.register("literotica.com", () => new LiteroticaParser());
 
 class LiteroticaParser extends Parser {
-    constructor() {
-        super();
+    async getChapterUrls(dom, chapterUrlsUI) {
+        const section = new URL(dom.baseURI).pathname.split("/")[1];
+        if (section === "s") {
+            const story = LiteroticaParser.baseUrl(dom.baseURI);
+            dom = await this.storyOverview(dom);
+            const series = LiteroticaParser.seriesLink(dom);
+            if (!series) {
+                const title = this.findChapterTitle(dom)?.textContent
+                    ?? LiteroticaParser.articleMetadata(dom)?.headline ?? dom.title;
+                return [{sourceUrl: story, title}];
+            }
+            return this.seriesChapters(LiteroticaParser.baseUrl(series.href), null, chapterUrlsUI, story);
+        }
+        if (section === "series") {
+            return this.seriesChapters(LiteroticaParser.baseUrl(dom.baseURI), dom, chapterUrlsUI);
+        }
+        return this.getChapterUrlsFromMultipleTocPages(
+            dom,
+            this.chaptersFromMemberPage,
+            section === "top" ? this.getUrlOfTopTocPages : this.getUrlOfCategoryTocPages,
+            chapterUrlsUI
+        );
     }
 
-    async getChapterUrls(dom, chapterUrlsUI) {
-        let section = dom.baseURI.split("//")[1].split("/")[1];
-        let isChapterpage = (section=="s");
-        let isOneChapter = false;
-        if (isChapterpage) {
-            let serieslink = [...dom.querySelectorAll("a")].filter(a => a.href.includes("https://www.literotica.com/series/se/"));
-            if (serieslink.length > 0) {
-                dom = (await HttpClient.wrapFetch(serieslink[0].href)).responseXML;
-                section = dom.baseURI.split("//")[1].split("/")[1];
-            } else {
-                isOneChapter = true;
+    static baseUrl(url) {
+        const base = new URL(url);
+        if (base.hostname === "literotica.com") {
+            base.hostname = "www.literotica.com";
+        }
+        base.protocol = "https:";
+        return base.origin + base.pathname.replace(/\/$/, "");
+    }
+
+    async storyOverview(dom) {
+        // Later pages may omit the series panel. Share page one between
+        // metadata extraction and chapter discovery, never between page numbers.
+        if (Number(util.getParamFromUrl(dom.baseURI, "page")) > 1 && !LiteroticaParser.seriesLink(dom)) {
+            this.overviewCache ??= new FetchCache();
+            return this.overviewCache.fetch(LiteroticaParser.baseUrl(dom.baseURI));
+        }
+        return dom;
+    }
+
+    addFirstPageUrlToWebPages(url, dom, chapters) {
+        // Do not prepend a later page of a chapter that is already in the list.
+        const base = LiteroticaParser.baseUrl(url);
+        if (chapters.some(chapter => chapter.sourceUrl === base)) {
+            return chapters;
+        }
+        return super.addFirstPageUrlToWebPages(url, dom, chapters);
+    }
+
+    static seriesLink(dom) {
+        const links = [...dom.querySelectorAll("a[href*='/series/se/']")]
+            .filter(a => LiteroticaParser.isSiteLink(a) && /^\/series\/se\/[^/]+\/?$/.test(a.pathname));
+        return links.find(a => a.closest("[data-tab='tabpanel-series'], [class*='files__link']"))
+            ?? links.find(a => !a.closest("footer, [itemprop='articleBody'], [class*='recommend']"));
+    }
+
+    static isSiteLink(link) {
+        return ["https:", "http:"].includes(link.protocol)
+            && /(^|\.)literotica\.com$/.test(link.hostname);
+    }
+
+    async seriesChapters(url, dom, chapterUrlsUI, story) {
+        const chapters = new Map();
+        for await (const page of this.pages(url, dom)) {
+            const partial = this.chaptersFromMemberPage(page).filter(c => !chapters.has(c.sourceUrl));
+            if (!partial.length) {
+                throw new Error(UIText.Error.noChaptersFound);
             }
+            for (const chapter of partial) {
+                chapters.set(chapter.sourceUrl, chapter);
+            }
+            chapterUrlsUI?.showTocProgress(partial);
         }
-        if (isOneChapter) {
-            let chapterURL = new URL(dom.baseURI);
-            return [{ 
-                sourceUrl: chapterURL.origin + chapterURL.pathname,
-                title: this.findChapterTitle(dom)?.textContent
-            }];
-        } else {
-            return this.getChapterUrlsFromMultipleTocPages(
-                dom,
-                this.chaptersFromMemberPage,
-                section === "top"
-                    ? this.getUrlOfTopTocPages
-                    : this.getUrlOfCategoryTocPages,
-                chapterUrlsUI
-            );
+        if (story && !chapters.has(story)) {
+            throw new Error("Literotica: story missing from series " + url);
         }
+        return [...chapters.values()];
     }
 
     async loadEpubMetaInfo(dom) {
-        let section = dom.baseURI.split("//")[1].split("/")[1];
-        let isChapterpage = (section=="s");
-        if (!isChapterpage) {
-            let randomChapter = [...dom.querySelectorAll("a")].filter(a => a.href.includes("https://www.literotica.com/s/"));
-            if (randomChapter.length > 0) {
-                dom = (await HttpClient.wrapFetch(randomChapter[0].href)).responseXML;
+        const section = new URL(dom.baseURI).pathname.split("/")[1];
+        const seriesTitle = section === "series" ? dom.querySelector("h1")?.textContent : null;
+        if (section === "s") {
+            dom = await this.storyOverview(dom);
+        } else {
+            const first = section === "series"
+                ? this.chaptersFromMemberPage(dom)[0]?.sourceUrl
+                : dom.querySelector("a[href^='https://www.literotica.com/s/']")?.href;
+            if (first) {
+                dom = (await HttpClient.wrapFetch(first)).responseXML;
             }
         }
-        let article = LiteroticaParser.articleMetadata(dom);
-        this.title = dom.querySelector("div[data-tab=\"tabpanel-series\"] a")?.textContent
-            ?? article?.headline
-            ?? dom.querySelector("h1");
+        const article = LiteroticaParser.articleMetadata(dom);
+        this.title = seriesTitle || LiteroticaParser.seriesLink(dom)?.textContent.trim()
+            || article?.headline
+            || dom.querySelector("h1");
         this.author = LiteroticaParser.authorName(article?.author)
             || [...dom.querySelectorAll("a[href*='/authors/']")]
                 .map(a => a.textContent.trim() || a.title?.trim())
@@ -186,11 +237,24 @@ class LiteroticaParser extends Parser {
     }
 
     chaptersFromMemberPage(dom) {
-        const section = dom.baseURI.split("//")[1].split("/")[1];
+        const section = new URL(dom.baseURI).pathname.split("/")[1];
 
         if (section === "series") {
-            let links = [...dom.querySelectorAll("ul li a._link_qr6sx_55")];
-            return links.map((a) => util.hyperLinkToChapter(a));
+            // The generated CSS class suffixes change between deployments.
+            const links = [...dom.querySelectorAll("a[href*='/s/']")].filter(a =>
+                LiteroticaParser.isSiteLink(a) && /^\/s\/[^/]+\/?$/.test(a.pathname)
+                && !a.closest("nav, aside, footer, [class*='recommend']"));
+            const works = links.filter(a => a.closest(
+                ".series__works, [class*='series_parts'], [class*='works_item'], section li[class*='_item_']"));
+            const listed = links.filter(a => a.closest("li, [role='article']"));
+            const chapters = new Map();
+            for (const link of works.length ? works : listed.length ? listed : links) {
+                const sourceUrl = LiteroticaParser.baseUrl(link.href);
+                if (!chapters.has(sourceUrl) || !chapters.get(sourceUrl).title) {
+                    chapters.set(sourceUrl, {...util.hyperLinkToChapter(link), sourceUrl});
+                }
+            }
+            return [...chapters.values()];
         } else if (section === "s") {
             let content = dom.querySelector("div.aa_ht");
             return content === null ? [] : util.hyperlinksToChapterList(content);
@@ -213,33 +277,94 @@ class LiteroticaParser extends Parser {
     }
 
     findContent(dom) {
-        let ret = dom.querySelector("div[itemprop=\"articleBody\"]")
-            || dom.querySelector("body div");
-        ret.firstChild.style.removeProperty("max-height");
-        if (ret.lastChild.innerText == "Report") {
-            ret.lastChild.remove();
+        const content = dom.querySelector("[itemprop='articleBody']")
+            ?? dom.querySelector("div[class*='article__content_'], div.aa_ht, div.b-story-body-x");
+        if (content) {
+            util.removeChildElementsMatchingSelector(content, "nav, [role='navigation']");
+            content.firstElementChild?.style.removeProperty("max-height");
+            const last = content.lastElementChild;
+            if (last?.textContent.trim() === "Report" && last.matches("a, button, span, div:not(:has(p))")) {
+                last.remove();
+            }
         }
-        return ret;
+        return content;
+    }
+
+    removeUnwantedElementsFromContentElement(element) {
+        super.removeUnwantedElementsFromContentElement(element);
+        // Literotica's hydration markers are invalid in EPUB 2 XHTML.
+        for (const node of element.querySelectorAll("[data-hk]")) {
+            node.removeAttribute("data-hk");
+        }
     }
 
     findChapterTitle(dom) {
         return dom.querySelector("h1");
     }
 
-    fetchChapter(url) {
-        return this.walkPagesOfChapter(url, this.moreChapterTextUrl);
+    // Always start at page one. A sliding pager can reveal additional pages
+    // later, or omit a previously advertised last page on intermediate pages.
+    async *pages(url, initialDom) {
+        const initial = initialDom ? Number(util.getParamFromUrl(initialDom.baseURI, "page") ?? 1) : 0;
+        let last = Number.isSafeInteger(initial) ? Math.max(1, initial) : 1;
+        for (let number = 1; number <= last; number++) {
+            const next = new URL(url);
+            if (number > 1) {
+                next.searchParams.set("page", number);
+            }
+            let dom = number === initial ? initialDom : null;
+            if (!dom) {
+                if (number > 1 || initialDom) {
+                    await this.rateLimitDelay();
+                }
+                dom = (await HttpClient.wrapFetch(next.href)).responseXML;
+            }
+            if (!dom || LiteroticaParser.baseUrl(dom.baseURI) !== url
+                || Number(util.getParamFromUrl(dom.baseURI, "page") ?? 1) !== number) {
+                throw new Error("Literotica: unexpected page for " + next.href);
+            }
+            for (const link of dom.querySelectorAll("a[href*='page='], link[href*='page=']")) {
+                if (!URL.canParse(link.href) || LiteroticaParser.baseUrl(link.href) !== url) {
+                    continue;
+                }
+                const page = util.getParamFromUrl(link.href, "page");
+                if (/^[1-9]\d*$/.test(page) && Number.isSafeInteger(Number(page))) {
+                    last = Math.max(last, Number(page));
+                }
+            }
+            yield dom;
+        }
     }
 
-    moreChapterTextUrl(dom, url, count) {
-        let prevnode = dom.querySelector("span[title=\"Previous Page\"]")??dom.querySelector("a[title=\"Previous Page\"]");
-        let prevparentnode = prevnode?.parentNode;
-        let pageIds = prevparentnode?[...prevparentnode.querySelectorAll("a")]
-            .map(o => parseInt(o.href.split("=")[1]))
-            .filter(t => t !== 1):[];
-        const totalPages = (0 < pageIds.length) ? pageIds.pop() : 0;
-        if (count <= totalPages) {
-            return url + "?page=" + count;
+    async fetchChapter(url) {
+        let chapter;
+        let combined;
+        const seen = new Set();
+        const base = LiteroticaParser.baseUrl(url);
+        const start = this.state.firstPageDom;
+        const initial = start && LiteroticaParser.baseUrl(start.baseURI) === base
+            ? start.cloneNode(true) : null;
+        for await (const page of this.pages(base, initial)) {
+            const content = this.findContent(page);
+            const text = content?.textContent.trim();
+            if (!text && !content?.querySelector("img")) {
+                throw new Error(UIText.Error.errorContentNotFound(page.baseURI));
+            }
+            // Some failed page requests return HTTP 200 with a previous page.
+            if (text && seen.has(text)) {
+                throw new Error("Literotica: repeated page at " + page.baseURI);
+            }
+            seen.add(text);
+            // Each page needs a block boundary, including pages of bare text.
+            // A standalone <br> directly under the EPUB 2 body is invalid.
+            util.wrapInnerContentInTag(content, "div");
+            if (!chapter) {
+                chapter = page;
+                combined = content;
+            } else {
+                util.moveChildElements(content, combined);
+            }
         }
-        return null;
+        return chapter;
     }
 }
