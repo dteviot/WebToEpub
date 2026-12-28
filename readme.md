@@ -334,6 +334,7 @@ WebToEpub is a browser extension for Firefox and Chrome that converts web novels
     <li>mcstories.com</li>
     <li>meionovel.id</li>
     <li>midnightrambles.in</li>
+    <li>misonovel.com</li>
     <li>moonbunnycafe.com</li>
     <li>moonlightnovel.com</li>
     <li>moonquill.com</li>
@@ -764,6 +765,7 @@ Don't forget to give the project a star! Thanks again!
 <details>
   <summary>Contributors</summary>
   <ul>
+    <li>6ad</li>
     <li>AgatZan (Parser for ficbook.net)</li>
     <li>Alen Toma (css styling)</li>
     <li>alethiophile</li>
