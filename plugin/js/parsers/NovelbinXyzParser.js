@@ -116,6 +116,57 @@ class NovelbinXyzParser extends Parser {
         return this.novelData?.description || "";
     }
 
+    getInformationEpubItemChildNodes(dom) {
+        let makeHeading = (text) => {
+            let p = dom.createElement("p");
+            let b = dom.createElement("b");
+            b.textContent = text;
+            p.appendChild(b);
+            return p;
+        };
+
+        let info = [];
+
+        let description = this.extractDescription().trim();
+        if (description) {
+            info.push(makeHeading("Synopsis"));
+            for (let line of description.split(/\r?\n+/).map(l => l.trim()).filter(Boolean)) {
+                let p = dom.createElement("p");
+                p.textContent = line;
+                info.push(p);
+            }
+        }
+
+        let genres = Array.isArray(this.novelData?.genres)
+            ? this.novelData.genres.map(g => String(g).trim()).filter(Boolean)
+            : [];
+        if (genres.length > 0) {
+            info.push(makeHeading("Genre"));
+            let genreP = dom.createElement("p");
+            genres.forEach((genre, index) => {
+                let a = dom.createElement("a");
+                let slug = genre.toLowerCase().replace(/\s+/g, "-");
+                a.setAttribute("href", `https://novelbin.xyz/genre/${encodeURIComponent(slug)}`);
+                a.textContent = genre;
+                genreP.appendChild(a);
+                if (index < genres.length - 1) {
+                    genreP.appendChild(dom.createTextNode(", "));
+                }
+            });
+            info.push(genreP);
+        }
+
+        let status = (this.novelData?.status || "").trim();
+        if (status) {
+            info.push(makeHeading("Status"));
+            let statusP = dom.createElement("p");
+            statusP.textContent = status;
+            info.push(statusP);
+        }
+
+        return info;
+    }
+
     extractSubject() {
         let genres = this.novelData?.genres;
         return Array.isArray(genres) ? genres.join(", ") : "";
