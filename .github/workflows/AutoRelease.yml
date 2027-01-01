@@ -4,7 +4,7 @@ name: Auto release developer-build
 
 on:
   push:
-    branches: [ ExperimentalTabMode ] 
+    branches: [ ExperimentalTabMode ]
   workflow_dispatch:
     inputs:
       version:
@@ -21,14 +21,14 @@ jobs:
       matrix:
         node-version: [18.x]
         # See supported Node.js release schedule at https://nodejs.org/en/about/releases/
-        
+
     steps:
     - uses: actions/checkout@v3
+
     - name: Use Node.js ${{ matrix.node-version }}
       uses: actions/setup-node@v3
       with:
         node-version: ${{ matrix.node-version }}
-
 
     - name: Increase Version in manifest.json
       shell: cmd
@@ -53,7 +53,7 @@ jobs:
         jq.exe (.version^|split(\".\")^|map(tonumber)^|.[1]) < plugin/manifest.json > major_version.txt
         jq.exe (.version^|split(\".\")^|map(tonumber)^|.[2]) < plugin/manifest.json > minor_version.txt
         jq.exe (.version^|split(\".\")^|map(tonumber)^|.[3]) < plugin/manifest.json > dev_version.txt
-        
+
         set /p var_mil=<milestone_version.txt
         set /p var_maj=<major_version.txt
         set /p var_min=<minor_version.txt
@@ -62,7 +62,7 @@ jobs:
 
         set /p var_old_change_log_version=<old_change_log_version.txt
         echo save old_change_log_version with %var_old_change_log_version%
-        
+
         if "milestone"=="%version%" (
           echo if milestone
           set /A var_mil+=1
@@ -81,7 +81,7 @@ jobs:
               set /A var_min+=1
               set var_dev=0
             ) else (
-          	  echo else dev
+              echo else dev
               set /A var_dev+=1
             )
           )
@@ -98,11 +98,28 @@ jobs:
 
         echo cleanup new_version.txt
         jq.exe -r . new_version.txt > new_clean_version.txt
-        
+
         echo npm install/ run
+
     - run: npm install
     - run: npm run lint
-    
+
+    - name: Read extension version
+      id: extension-version
+      shell: pwsh
+      run: |
+        $version = node -p "require('./plugin/manifest.json').version"
+        "version=$version" >> $env:GITHUB_OUTPUT
+
+    - name: Create signed Chromium CRX
+      uses: cardinalby/webext-buildtools-chrome-crx-action@200e7173cbdb5acb91d381cf9f7a30080b025047 # v2.0.3 
+      with:
+        zipFilePath: eslint/WebToEpub${{ steps.extension-version.outputs.version }}.zip
+        crxFilePath: eslint/WebToEpub${{ steps.extension-version.outputs.version }}.crx
+        privateKey: ${{ secrets.CHROMIUM_EXTENSION_PRIVATE_KEY }}
+        updateXmlPath: testdata/updates.xml
+        updateXmlCodebaseUrl: https://github.com/dteviot/WebToEpub/releases/download/developer-build/WebToEpub${{ steps.extension-version.outputs.version }}.crx
+
     - name: commit/ push git changes
       shell: cmd
       run: |
@@ -110,15 +127,14 @@ jobs:
         set /p var_build=<new_version.txt
         git status
         git add plugin/manifest.json
+        git add testdata/updates.xml  
         git commit -m "Auto version bump for Version %var_build%"
         git push
         git rev-parse --verify HEAD > commit_sha.txt
-
-        
+# commenting this to test update 
     - name: Release latest developer build
       shell: cmd
       run: |
-        
         set version=${{ github.event.inputs.version }}
 
         set /p var_build=<new_clean_version.txt
@@ -128,7 +144,7 @@ jobs:
         if "0.0.0.0" == "%var_old_change_log_version%" (
           set var_old_change_log_version=0.0.0.167
         )
-     
+
         if "milestone"=="%version%" (
           set normal_release=1
         ) else (
@@ -150,26 +166,29 @@ jobs:
         cd ..
 
         if %normal_release% == 1 (
-
           echo Create release notes.
           echo Download WebToEpub from your addons store: > output.txt
           echo [chrome]^(https://chromewebstore.google.com/detail/akiljllkbielkidmammnifcnibaigelm^) >> output.txt
           echo [firefox]^(https://addons.mozilla.org/en-US/firefox/addon/webtoepub-for-baka-tsuki/^) >> output.txt
           echo.>> output.txt
+          if exist eslint\WebToEpub%var_build%.crx echo * WebToEpub%var_build%.crx is a signed Chromium package for compatible Chromium-based browsers. >> output.txt
+          echo.>> output.txt
           echo **Full Changelog**: https://github.com/dteviot/WebToEpub/compare/%var_old_change_log_version%...%var_build% >> output.txt
 
           echo create %var_build% release:
           gh release create %var_build% --latest -t "Release %var_build%" --target "ExperimentalTabMode" -F output.txt
-          
+
           echo add files to release.
           gh release upload %var_build% eslint/WebToEpub%var_build%.Firefox.zip
           gh release upload %var_build% eslint/WebToEpub%var_build%.Chrome.zip
+          if exist eslint\WebToEpub%var_build%.crx gh release upload %var_build% eslint/WebToEpub%var_build%.crx
         ) else (
           echo Create developer-build release notes.
           echo Latest developer build of WebToEpub with the latest fixes. > output.txt
           echo To install the Addon pick the file suitable for you, >> output.txt
           echo * WebToEpub%var_build%.Firefox.zip for Firefox >> output.txt
           echo * WebToEpub%var_build%.Chrome.zip for Chrome >> output.txt
+          if exist eslint\WebToEpub%var_build%.crx echo * WebToEpub%var_build%.crx is a signed Chromium package for compatible Chromium-based browsers. >> output.txt
           echo.>> output.txt
           echo follow the "How to install from Source (for people who are not developers)" instructions at: https://github.com/dteviot/WebToEpub/tree/ExperimentalTabMode#user-content-installation>> output.txt
           echo.>> output.txt
@@ -180,10 +199,11 @@ jobs:
 
           echo create developer-build release:
           gh release create developer-build -p -t "Latest developer build" --target "ExperimentalTabMode" -F output.txt
-          
+
           echo add files to release.
           gh release upload developer-build eslint/WebToEpub%var_build%.Firefox.zip
           gh release upload developer-build eslint/WebToEpub%var_build%.Chrome.zip
+          if exist eslint\WebToEpub%var_build%.crx gh release upload developer-build eslint/WebToEpub%var_build%.crx
         )
       env:
-          GH_TOKEN: ${{ github.token }}
+        GH_TOKEN: ${{ github.token }}
